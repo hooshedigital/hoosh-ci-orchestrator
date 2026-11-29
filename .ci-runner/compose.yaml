@@ -1,0 +1,47 @@
+services:
+  hoosh-ci-runner:
+    build:
+      context: .
+      args:
+        RUNNER_VERSION: "2.338.2"
+        RUNNER_SHA256: "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
+    image: hoosh-ci-runner:2.338.2-hardened
+    container_name: hoosh-ci-runner
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 384
+    mem_limit: 1536m
+    cpus: 1.0
+    stop_grace_period: 60s
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m
+      - /run:rw,noexec,nosuid,nodev,size=16m
+      - /var/log/squid:rw,noexec,nosuid,nodev,size=16m
+      - /var/spool/squid:rw,noexec,nosuid,nodev,size=32m
+    volumes:
+      - ./state:/runner:rw
+      - ./secrets/runner_registration_token:/run/secrets/runner_registration_token:ro
+      - ./host-blocks.conf:/etc/squid/host-blocks.conf:ro
+    networks: [ci]
+    environment:
+      HTTP_PROXY: http://127.0.0.1:3128
+      HTTPS_PROXY: http://127.0.0.1:3128
+      http_proxy: http://127.0.0.1:3128
+      https_proxy: http://127.0.0.1:3128
+      NO_PROXY: localhost,127.0.0.1
+      no_proxy: localhost,127.0.0.1
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+networks:
+  ci:
+    name: hoosh-ci-isolated
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
