@@ -17,7 +17,7 @@ jobs:
           set -euo pipefail
           id
           grep -E '^(CapEff|CapBnd|NoNewPrivs):' /proc/self/status
-          test "$(id -u)" = "10001"
+          test "$(id -u)" = "1001"
           test "$(grep '^CapEff:' /proc/self/status | awk '{print $2}')" = "0000000000000000"
           test "$(grep '^CapBnd:' /proc/self/status | awk '{print $2}')" = "0000000000000000"
           curl --fail --silent https://api.github.com/zen >/dev/null
