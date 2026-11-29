@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-RUNNER_HOME=/runner
-RUNNER_DIR=/runner/runner
-WORK_DIR=/runner/_work
+RUNNER_HOME=/home/runner
+RUNNER_DIR=/home/runner
+WORK_DIR=/home/runner/_work
 TOKEN_FILE=/run/secrets/runner_registration_token
 RUNNER_URL=https://github.com/hooshedigital/hoosh-ci-orchestrator
 RUNNER_NAME=hoosh-ci-container-01
 RUNNER_LABELS=self-hosted,linux,x64,hoosh-ci
+RUNNER_UID=1001
+RUNNER_GID=1001
 
+# NET_ADMIN is granted only for this container's own network namespace.
 iptables -F OUTPUT
 iptables -P OUTPUT DROP
 iptables -A OUTPUT -o lo -j ACCEPT
@@ -24,11 +27,11 @@ fi
 mkdir -p "$RUNNER_HOME" "$WORK_DIR" /run/squid /var/spool/squid /var/log/squid
 chown -R runner:runner "$RUNNER_HOME"
 if [[ ! -x "$RUNNER_DIR/run.sh" ]]; then
-  mkdir -p "$RUNNER_DIR"
   cp -a /opt/runner-dist/. "$RUNNER_DIR/"
   chown -R runner:runner "$RUNNER_DIR"
 fi
 
+# Squid is the only UID allowed to initiate outbound connections.
 runuser -u proxy -- /usr/sbin/squid -N -f /etc/squid/squid.conf &
 SQUID_PID=$!
 cleanup() { kill "$SQUID_PID" 2>/dev/null || true; }
@@ -40,11 +43,11 @@ done
 curl --silent --fail --proxy http://127.0.0.1:3128 https://api.github.com/zen >/dev/null
 
 if [[ "\${CI_RUNNER_SMOKE:-0}" == "1" ]]; then
-  setpriv --reuid=10001 --regid=10001 --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs /bin/bash -lc '
+  setpriv --reuid="$RUNNER_UID" --regid="$RUNNER_GID" --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs /bin/bash -lc '
     set -e
     id
     grep -E "^(CapEff|CapBnd|NoNewPrivs):" /proc/self/status
-    test "$(id -u)" = "10001"
+    test "$(id -u)" = "1001"
     test "$(grep "^CapEff:" /proc/self/status | awk "{print \\$2}")" = "0000000000000000"
     test "$(grep "^CapBnd:" /proc/self/status | awk "{print \\$2}")" = "0000000000000000"
     curl --silent --fail https://api.github.com/zen >/dev/null
@@ -66,4 +69,4 @@ if [[ ! -f "$RUNNER_DIR/.runner" ]]; then
 fi
 chown -R runner:runner "$RUNNER_HOME"
 cd "$RUNNER_DIR"
-exec setpriv --reuid=10001 --regid=10001 --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs ./run.sh
+exec setpriv --reuid="$RUNNER_UID" --regid="$RUNNER_GID" --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs ./run.sh
