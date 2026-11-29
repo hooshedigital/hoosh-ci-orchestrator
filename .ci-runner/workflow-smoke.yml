@@ -1,0 +1,27 @@
+name: Hoosh isolated runner smoke
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hoosh-runner-smoke
+  cancel-in-progress: false
+jobs:
+  smoke:
+    runs-on: [self-hosted, linux, x64, hoosh-ci]
+    timeout-minutes: 3
+    steps:
+      - name: Verify runner identity and sandbox
+        shell: bash
+        run: |
+          set -euo pipefail
+          id
+          grep -E '^(CapEff|CapBnd|NoNewPrivs):' /proc/self/status
+          test "$(id -u)" = "10001"
+          test "$(grep '^CapEff:' /proc/self/status | awk '{print $2}')" = "0000000000000000"
+          test "$(grep '^CapBnd:' /proc/self/status | awk '{print $2}')" = "0000000000000000"
+          curl --fail --silent https://api.github.com/zen >/dev/null
+          if env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy curl --noproxy '*' --connect-timeout 3 --max-time 5 https://api.github.com/zen >/dev/null 2>&1; then
+            echo "Direct egress unexpectedly succeeded"; exit 1
+          fi
+          echo "Hardened runner smoke passed"
