@@ -2,10 +2,7 @@ services:
   hoosh-ci-runner:
     build:
       context: .
-      args:
-        RUNNER_VERSION: "2.338.2"
-        RUNNER_SHA256: "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
-    image: hoosh-ci-runner:2.338.2-hardened
+    image: hoosh-ci-runner:2.337.0-hardened
     container_name: hoosh-ci-runner
     init: true
     restart: unless-stopped
@@ -23,7 +20,7 @@ services:
       - /var/log/squid:rw,noexec,nosuid,nodev,size=16m
       - /var/spool/squid:rw,noexec,nosuid,nodev,size=32m
     volumes:
-      - ./state:/runner:rw
+      - ./state:/home/runner:rw
       - ./secrets/runner_registration_token:/run/secrets/runner_registration_token:ro
       - ./host-blocks.conf:/etc/squid/host-blocks.conf:ro
     networks: [ci]
