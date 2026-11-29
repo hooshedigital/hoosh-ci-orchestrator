@@ -1,0 +1,4 @@
+state/
+secrets/
+host-blocks.conf
+*.log
