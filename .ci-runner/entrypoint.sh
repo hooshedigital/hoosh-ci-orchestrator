@@ -94,8 +94,11 @@ ip6tables -w -F OUTPUT
 ip6tables -w -P OUTPUT DROP
 ip6tables -w -A OUTPUT -o lo -j ACCEPT
 
+# Validate ACL/config syntax before starting the proxy.
+/usr/sbin/squid -k parse -f /etc/squid/squid.conf || fail "Squid configuration parse failed"
+
 # Squid runs as the unprivileged proxy account; it is the only egress identity.
-runuser -u proxy -- /usr/sbin/squid -N -f /etc/squid/squid.conf &
+runuser -u proxy -- /usr/sbin/squid -N -d1 -f /etc/squid/squid.conf &
 SQUID_PID=$!
 RUNNER_PID=""
 
@@ -115,7 +118,6 @@ for attempt in $(seq 1 30); do
   fi
   sleep 1
 done
-/usr/sbin/squid -k parse -f /etc/squid/squid.conf || fail "Squid configuration parse failed"
 curl --silent --fail --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 8 https://api.github.com/zen >/dev/null || fail "GitHub proxy egress is unavailable"
 
 if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
