@@ -1,31 +1,52 @@
-# Hoosh isolated self-hosted runner
+# Hoosh isolated GitHub Actions runner
 
-Repository-scoped runner for \`hooshedigital/hoosh-ci-orchestrator\` only. It uses GitHub's published minimal ARC runner image as the base and removes the base image's passwordless sudo path before execution.
+A repository-scoped, low-resource runner for trusted HooshDigital CI jobs. The default target is the private `hooshedigital/hoosh-mcp-source` repository. The image and configuration are versioned here; no source code, token, host IP or production credential is committed.
 
-## Security model
+## Security boundary
 
-- One Docker container; no host network, published ports, Docker socket, host PID/IPC namespace, or production mounts.
-- 1 CPU, 1536 MiB RAM, 384 PIDs, read-only root filesystem, bounded tmpfs and rotated logs.
-- Container receives only \`CAP_NET_ADMIN\` to install firewall rules inside its own network namespace. The runner process drops the entire capability bounding set and runs as UID/GID 1001 with no-new-privileges.
-- Passwordless sudo and membership in sudo/docker groups are removed from the runner user.
-- Container OUTPUT policy is DROP. Only the unprivileged Squid proxy UID can initiate outbound TCP 80/443.
-- Squid allows only GitHub and package-registry domains and denies private, loopback, link-local, metadata, reserved and host addresses.
-- IPv6 egress is disabled. The host-specific public IP deny rule is supplied locally in \`host-blocks.conf\`, which is ignored by Git.
-- No deployment credentials. Only trusted \`workflow_dispatch\` and scheduled workflows; never add pull_request, pull_request_target, workflow_run from untrusted workflows, or fork triggers.
+- Runs as a dedicated container on a private bridge network; no host network, published ports, host PID/IPC namespace, Docker socket, production mounts, SSH key or production credential.
+- The container shares the host kernel, so it is not equivalent to a dedicated VM. Treat this as a constrained sandbox, not a boundary for arbitrary public/fork PR code.
+- Container root receives only the capabilities needed to configure its own network namespace and drop privileges. The actual Actions runner process executes as UID/GID 1001 with an empty capability bounding/effective set and `no-new-privileges`.
+- The runner user is not in `sudo` or `docker` groups. The job container has no Docker socket.
+- Egress is default-deny at the container firewall. Only Squid's unprivileged UID can initiate outbound HTTP(S), and Squid allows the documented GitHub Actions endpoints plus Python/Node package registries. Private, loopback, link-local, metadata, reserved and the host's public IPv4 destinations are denied.
+- Runner state is isolated under this directory. The registration token is read from a root-only directory and removed immediately after successful registration.
+- One runner accepts one job at a time. Keep jobs bounded; do not attach Production credentials or deployment secrets to this runner.
 
-This is still a container sharing the production host kernel, not a separate VM. A dedicated VM provides a stronger isolation boundary.
+## Trusted workflow policy
+
+Do not route fork or untrusted pull-request code to this persistent runner. Use it only for owner-controlled branches and same-repository PRs authored by the repository owner. Workflow jobs must use read-only repository permissions, pin third-party actions to immutable commit SHAs, set `persist-credentials: false`, and never pass deployment secrets to test steps.
 
 ## Host preparation
 
-1. Create \`state\` and \`secrets\`; set both to mode 0700. Set state ownership to UID/GID 1001.
-2. Copy \`host-blocks.conf.example\` to \`host-blocks.conf\` and replace the example with the host's own public IPv4 /32. Do not commit the real address.
-3. Build with \`docker compose -f compose.yaml build\`.
-4. Run the security smoke test using \`CI_RUNNER_SMOKE=1\`, no registration token, and no runner registration. Require proxy access to GitHub, direct egress denial, metadata denial, and zero effective/bounding capabilities.
-5. Generate a repository-level runner token at Settings → Actions → Runners → New self-hosted runner. Store it in \`secrets/runner_registration_token\` using a root-only file operation. Never paste it into chat or Git.
-6. Start the service once. After the runner is online, delete the token file immediately.
-7. Keep workflow triggers to \`workflow_dispatch\` and trusted schedules only. Use \`runs-on: [self-hosted, linux, x64, hoosh-ci]\`.
-8. Test with the harmless smoke workflow before adding private-source checkout and test suites.
+The approved installation directory is:
 
-## Rollback
+`/home/ubuntu/hoosh-v04-sandbox/ci-runner`
 
-Stop and remove only this Compose service and its \`hoosh-ci-isolated\` network. Preserve state until the repository runner is removed from GitHub Settings → Actions → Runners. Never prune Docker system-wide or touch other containers/networks.
+1. Copy this `.ci-runner` directory to that location from the reviewed branch.
+2. Create the writable runner state and root-only secret directories:
+   - `state`: owner UID/GID 1001, mode 0700.
+   - `secrets`: owner root:root, mode 0700.
+3. Copy `.env.example` to `.env` and replace `RUNNER_HOST_PUBLIC_IP` with the server's actual public IPv4.
+4. Copy `host-blocks.conf.example` to `host-blocks.conf` and set its ACL to exactly `acl host_block dst REAL_PUBLIC_IP/32`. The entrypoint refuses to start if the host address is not blocked.
+5. Build and validate the image:
+   ```bash
+   docker compose -f compose.yaml config --quiet
+   docker compose -f compose.yaml build --pull
+   docker compose -f compose.yaml run --rm --no-deps -e CI_RUNNER_SMOKE=1 hoosh-ci-runner
+   ```
+6. Generate a short-lived repository registration token for the exact `RUNNER_URL`. Store it at `secrets/runner_registration_token` with owner root:root and mode 0600. Never paste it into chat, a GitHub file, an environment variable or a shell command shown in logs.
+7. Start the service. After successful registration, the entrypoint deletes the one-time token file. Verify the runner is online in that repository's Settings → Actions → Runners.
+8. Keep the runner scoped to the target repository. To move it to another repository, remove the old registration and generate a new repository-specific token; do not broaden access silently.
+
+## Verification and rollback
+
+Required smoke evidence: UID/GID 1001, zero effective/bounding capabilities, no Docker socket, proxy success to GitHub, direct egress denied, metadata denied, and host-public-IP denied with HTTP 403.
+
+Rollback only this service and its dedicated network:
+
+```bash
+docker compose -f compose.yaml down
+docker network rm hoosh-ci-isolated 2>/dev/null || true
+```
+
+Preserve the runner state until the runner is removed from the target repository's Actions → Runners page. Never run global Docker prune commands or modify other containers/networks.
