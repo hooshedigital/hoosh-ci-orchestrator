@@ -98,7 +98,7 @@ ip6tables -w -A OUTPUT -o lo -j ACCEPT
 /usr/sbin/squid -k parse -f /etc/squid/squid.conf || fail "Squid configuration parse failed"
 
 # Squid runs as the unprivileged proxy account; it is the only egress identity.
-runuser -u proxy -- /usr/sbin/squid -N -d1 -f /etc/squid/squid.conf &
+setpriv --reuid=13 --regid=13 --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs /usr/sbin/squid -N -f /etc/squid/squid.conf &
 SQUID_PID=$!
 RUNNER_PID=""
 
