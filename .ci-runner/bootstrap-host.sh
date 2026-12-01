@@ -15,7 +15,6 @@ readonly TOKEN_FILE="${DEST}/secrets/runner_registration_token"
 TMP_DIR="$(mktemp -d /tmp/hoosh-ci-runner-bootstrap.XXXXXX)"
 BACKUP_ARCHIVE=""
 RUNNER_ID=""
-SERVICE_STARTED=0
 COMPOSE_READY=0
 SUCCESS=0
 
@@ -80,7 +79,11 @@ if printf '%s\n' "$RUNNER_INVENTORY" | awk -F '\t' -v name="$RUNNER_NAME" '$2 ==
   fail "runner name already exists in GitHub; refusing duplicate registration"
 fi
 
-install -d -o ubuntu -g ubuntu -m 0750 "$SANDBOX_ROOT"
+if [[ -d "$SANDBOX_ROOT" ]]; then
+  [[ "$(stat -c '%U' "$SANDBOX_ROOT")" == "ubuntu" ]] || fail "sandbox root is not owned by ubuntu; refusing to change shared sandbox ownership"
+else
+  install -d -o ubuntu -g ubuntu -m 0750 "$SANDBOX_ROOT"
+fi
 install -d -o root -g root -m 0700 "$BACKUP_ROOT"
 if [[ -e "$DEST" ]]; then
   existing_kb="$(du -sk "$DEST" | awk '{print $1}')"
@@ -134,7 +137,6 @@ chown root:root "$TOKEN_FILE"
 chmod 0600 "$TOKEN_FILE"
 [[ -s "$TOKEN_FILE" ]] || fail "GitHub did not issue a runner registration token"
 
-SERVICE_STARTED=1
 docker compose up -d
 
 RUNNER_STATUS=""
