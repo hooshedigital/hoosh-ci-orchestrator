@@ -22,7 +22,7 @@ The approved installation directory is:
 
 `/home/ubuntu/hoosh-v04-sandbox/ci-runner`
 
-The reviewed `bootstrap-host.sh` performs the installation as one bounded operation after independent owner approval:
+The reviewed `bootstrap-host.sh` performs the installation as one bounded operation after independent owner approval. It requires the caller to provide the exact reviewed source commit in `HOOSH_CI_SOURCE_SHA`:
 
 1. Verifies the exact GitHub CLI identity (`hooshedigital`), private target repository, runner-admin API access, Docker and Compose.
 2. Backs up an existing runner directory (maximum 1 GiB) before replacing source files; it refuses to replace an existing container, network or duplicate GitHub runner.
@@ -31,9 +31,9 @@ The reviewed `bootstrap-host.sh` performs the installation as one bounded operat
 5. Generates a short-lived repository registration token using the existing `ubuntu` GitHub CLI login, writes it directly to the root-only ignored secret directory, starts the runner and verifies that it is online.
 6. The container deletes the one-time token after successful registration. The runner is repository-scoped to `hooshedigital/hoosh-mcp-source` and restarts automatically with Docker after a host reboot.
 
-The bootstrap stops and rolls back only its own container/network and runner registration if a gate fails. It never prints or commits a token, reads Production credentials, changes the host firewall or modifies existing application services. If the existing GitHub CLI identity lacks repository runner-administration permission, it stops without attempting a broader credential workaround.
+The bootstrap stops and rolls back only its own container/network and runner registration if a gate fails. It never prints or commits a token, reads Production credentials, edits host firewall policy directly or modifies existing application services. Docker manages only the dedicated bridge-network rules; rollback removes that network. If the existing GitHub CLI identity lacks repository runner-administration permission, it stops without attempting a broader credential workaround.
 
-Do not run the script manually outside the approved root-task flow. The source branch and exact commit must be reviewed before the root task invokes it.
+Do not run the script manually outside the approved root-task flow. The bootstrap refuses to proceed unless at least 1.8 GiB RAM and 5 GiB disk are available, the existing GitHub CLI identity is exactly `hooshedigital`, and the target repository is private and grants runner-administration access. The source branch and exact commit must be reviewed before the root task invokes it.
 
 ## Verification and rollback
 
