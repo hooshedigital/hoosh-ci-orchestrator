@@ -2,13 +2,13 @@ services:
   hoosh-ci-runner:
     build:
       context: .
-    image: hoosh-ci-runner:2.337.0-hardened
+    image: hoosh-ci-runner:2.338.0-hardened
     container_name: hoosh-ci-runner
     init: true
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
-    cap_add: [NET_ADMIN]
+    cap_add: [NET_ADMIN, SETUID, SETGID, SETPCAP]
     security_opt: [no-new-privileges:true]
     pids_limit: 384
     mem_limit: 1536m
@@ -17,20 +17,31 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=128m
       - /run:rw,noexec,nosuid,nodev,size=16m
-      - /var/log/squid:rw,noexec,nosuid,nodev,size=16m
-      - /var/spool/squid:rw,noexec,nosuid,nodev,size=32m
+      - /run/squid:rw,noexec,nosuid,nodev,size=8m,uid=13,gid=13,mode=0750
+      - /var/log/squid:rw,noexec,nosuid,nodev,size=16m,uid=13,gid=13,mode=0750
+      - /var/spool/squid:rw,noexec,nosuid,nodev,size=32m,uid=13,gid=13,mode=0750
     volumes:
       - ./state:/home/runner:rw
-      - ./secrets/runner_registration_token:/run/secrets/runner_registration_token:ro
+      - ./secrets:/run/secrets:rw
       - ./host-blocks.conf:/etc/squid/host-blocks.conf:ro
     networks: [ci]
     environment:
+      RUNNER_URL: ${RUNNER_URL:-https://github.com/hooshedigital/hoosh-mcp-source}
+      RUNNER_NAME: ${RUNNER_NAME:-hoosh-ci-mcp-01}
+      RUNNER_LABELS: ${RUNNER_LABELS:-self-hosted,linux,x64,hoosh-ci}
+      RUNNER_HOST_PUBLIC_IP: ${RUNNER_HOST_PUBLIC_IP:?Set RUNNER_HOST_PUBLIC_IP in .env}
       HTTP_PROXY: http://127.0.0.1:3128
       HTTPS_PROXY: http://127.0.0.1:3128
       http_proxy: http://127.0.0.1:3128
       https_proxy: http://127.0.0.1:3128
       NO_PROXY: localhost,127.0.0.1
       no_proxy: localhost,127.0.0.1
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f '[R]unner.Listener' >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
     logging:
       driver: json-file
       options:
