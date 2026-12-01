@@ -8,8 +8,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: hoosh-runner-image-ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: hoosh-runner-image-ci
+  cancel-in-progress: false
 jobs:
   image-security-smoke:
     runs-on: ubuntu-latest
