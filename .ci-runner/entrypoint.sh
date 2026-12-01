@@ -131,6 +131,9 @@ if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
     grep -q "^NoNewPrivs:[[:space:]]*1$" /proc/self/status
     test ! -S /var/run/docker.sock
     ! command -v sudo >/dev/null 2>&1
+    command -v node >/dev/null 2>&1
+    node --version
+    python3 --version
     test ! -r /run/secrets/runner_registration_token
     github_status="$(curl --silent --output /dev/null --write-out "%{http_code}" --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 8 https://api.github.com/zen || true)"
     echo "runner_github_http=$github_status"
