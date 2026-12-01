@@ -19,6 +19,8 @@ RUNNER_LABEL_SET=""
 COMPOSE_READY=0
 DEST_EXISTED=0
 DEST_MUTATED=0
+TOKEN_CREATED=0
+BACKUP_CANDIDATE=""
 SUCCESS=0
 
 log() { printf '[hoosh-ci-bootstrap] %s\n' "$*"; }
@@ -37,7 +39,12 @@ rollback_on_exit() {
       runuser -u ubuntu -- env HOME=/home/ubuntu gh api --method DELETE \
         "repos/${GITHUB_REPO}/actions/runners/${RUNNER_ID}" >/dev/null 2>&1
     fi
-    rm -f -- "$TOKEN_FILE" 2>/dev/null
+    if [[ "$TOKEN_CREATED" == 1 ]]; then
+      rm -f -- "$TOKEN_FILE" 2>/dev/null
+    fi
+    if [[ -n "$BACKUP_CANDIDATE" && -f "$BACKUP_CANDIDATE" ]]; then
+      rm -f -- "$BACKUP_CANDIDATE"
+    fi
     if [[ -n "$BACKUP_ARCHIVE" && -f "$BACKUP_ARCHIVE" ]]; then
       find "$DEST" -mindepth 1 -maxdepth 1 ! -name '.bootstrap-backups' -exec rm -rf -- {} +
       tar -xzf "$BACKUP_ARCHIVE" -C "$SANDBOX_ROOT"
@@ -97,8 +104,8 @@ if [[ -e "$DEST" ]]; then
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   BACKUP_CANDIDATE="${BACKUP_ROOT}/.ci-runner-${stamp}.tar.gz.tmp"
   BACKUP_ARCHIVE="${BACKUP_ROOT}/ci-runner-${stamp}.tar.gz"
-  tar --exclude='ci-runner/.bootstrap-backups' --exclude='ci-runner/secrets/runner_registration_token' \
-    -czf "$BACKUP_CANDIDATE" -C "$SANDBOX_ROOT" ci-runner
+  tar --exclude='ci-runner/.bootstrap-backups' -czf "$BACKUP_CANDIDATE" -C "$SANDBOX_ROOT" ci-runner
+  tar -tzf "$BACKUP_CANDIDATE" >/dev/null
   chown root:root "$BACKUP_CANDIDATE"
   chmod 0600 "$BACKUP_CANDIDATE"
   mv -- "$BACKUP_CANDIDATE" "$BACKUP_ARCHIVE"
@@ -145,6 +152,7 @@ docker compose run --rm --no-deps -e CI_RUNNER_SMOKE=1 hoosh-ci-runner
 log "Host-specific image and network smoke passed"
 
 # The short-lived token is written straight to a root-only file, never to stdout or Git.
+TOKEN_CREATED=1
 runuser -u ubuntu -- env HOME=/home/ubuntu gh api --method POST \
   "repos/${GITHUB_REPO}/actions/runners/registration-token" --jq '.token' > "$TOKEN_FILE"
 chown root:root "$TOKEN_FILE"
