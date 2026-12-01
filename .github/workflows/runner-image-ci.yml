@@ -38,7 +38,7 @@ jobs:
       - name: Build pinned runner image
         run: docker compose -f .ci-runner/compose.yaml build --pull
       - name: Test container isolation and egress policy
-        run: docker compose -f .ci-runner/compose.yaml run --rm --no-deps -e CI_RUNNER_SMOKE=1 hoosh-ci-runner
+        run: timeout --signal=TERM --kill-after=10s 90s docker compose -f .ci-runner/compose.yaml run --rm --no-deps -e CI_RUNNER_SMOKE=1 hoosh-ci-runner
       - name: Tear down smoke resources
         if: always()
         run: docker compose -f .ci-runner/compose.yaml down --remove-orphans
