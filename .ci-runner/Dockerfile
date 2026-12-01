@@ -3,7 +3,7 @@ FROM ghcr.io/actions/actions-runner:2.338.0@sha256:4ffadc0002b2581327e06101fc8c0
 USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl git iptables procps squid util-linux python3 python3-venv python3-pip \
+      ca-certificates curl git gh iptables procps squid util-linux python3 python3-venv python3-pip \
  && (gpasswd -d runner sudo || true) \
  && (gpasswd -d runner docker || true) \
  && rm -f /usr/bin/sudo /usr/bin/sudoedit /usr/sbin/visudo \
@@ -26,6 +26,7 @@ COPY entrypoint.sh /usr/local/sbin/hoosh-runner-entrypoint
 RUN chmod 0755 /usr/local/sbin/hoosh-runner-entrypoint
 
 ENV HOME=/home/runner \
+    GH_NO_UPDATE_NOTIFIER=1 \
     HTTP_PROXY=http://127.0.0.1:3128 \
     HTTPS_PROXY=http://127.0.0.1:3128 \
     http_proxy=http://127.0.0.1:3128 \
