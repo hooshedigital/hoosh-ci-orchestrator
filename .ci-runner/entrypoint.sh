@@ -95,7 +95,7 @@ ip6tables -w -P OUTPUT DROP
 ip6tables -w -A OUTPUT -o lo -j ACCEPT
 
 # Validate ACL/config syntax before starting the proxy.
-/usr/sbin/squid -k parse -f /etc/squid/squid.conf || fail "Squid configuration parse failed"
+setpriv --reuid=13 --regid=13 --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs /usr/sbin/squid -k parse -f /etc/squid/squid.conf || fail "Squid configuration parse failed"
 
 # Squid runs as the unprivileged proxy account; it is the only egress identity.
 setpriv --reuid=13 --regid=13 --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs /usr/sbin/squid -N -f /etc/squid/squid.conf &
