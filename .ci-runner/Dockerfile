@@ -17,6 +17,7 @@ RUN mkdir -p /opt/runner-dist /home/runner \
  && chmod -R a-w /opt/runner-dist \
  && test -x /opt/runner-dist/run.sh \
  && test -x /opt/runner-dist/config.sh \
+ && ln -s /opt/runner-dist/externals/node20/bin/node /usr/local/bin/node \
  && test "$(id -u runner)" = "1001" \
  && test ! -x /usr/bin/sudo \
  && test ! -x /usr/sbin/visudo
