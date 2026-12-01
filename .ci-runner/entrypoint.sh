@@ -9,19 +9,23 @@ RUNNER_UID=1001
 RUNNER_GID=1001
 CI_RUNNER_SMOKE="${CI_RUNNER_SMOKE:-0}"
 
+as_proxy() {
+  setpriv --reuid=13 --regid=13 --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs "$@"
+}
+
 fail() {
-  printf 'runner-preflight=FAIL reason=%s\n' "$*" >&2
+  printf 'runner-preflight=FAIL reason=%s\\n' "$*" >&2
   if [[ -f /var/log/squid/cache.log ]]; then
-    echo "--- squid cache log (last 60 lines) ---" >&2
-    tail -n 60 /var/log/squid/cache.log >&2 || true
+    echo "--- squid cache log (last 80 lines) ---" >&2
+    as_proxy tail -n 80 /var/log/squid/cache.log >&2 || true
   fi
   if [[ -f /var/log/squid/access.log ]]; then
-    echo "--- squid access log (last 60 lines) ---" >&2
-    tail -n 60 /var/log/squid/access.log >&2 || true
+    echo "--- squid access log (last 80 lines) ---" >&2
+    as_proxy tail -n 80 /var/log/squid/access.log >&2 || true
   fi
   if command -v iptables >/dev/null 2>&1; then
     echo "--- container OUTPUT firewall ---" >&2
-    iptables -S OUTPUT >&2 || true
+    iptables -vnL OUTPUT >&2 || true
   fi
   echo "--- container resolver ---" >&2
   cat /etc/resolv.conf >&2 || true
@@ -131,9 +135,20 @@ fi
 # Validate ACL/config syntax before starting the proxy.
 # Squid validates its configuration during startup; any startup error is captured in cache.log.
 
-# Squid runs as the unprivileged proxy account; it is the only egress identity.
-setsid setpriv --reuid=13 --regid=13 --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs /usr/sbin/squid -N -f /etc/squid/squid.conf &
+# Squid starts under the container's constrained root identity only so it can
+# perform its documented cache_effective_user privilege drop before serving requests.
+# The serving process must run as UID/GID 13 (proxy); it is the only egress identity.
+setsid /usr/sbin/squid -N -f /etc/squid/squid.conf &
 SQUID_PID=$!
+SQUID_DROPPED=0
+for attempt in $(seq 1 20); do
+  if ps -C squid -o uid= | awk 'NF { seen=1; if ($1 != 13) bad=1 } END { exit !(seen && !bad) }'; then
+    SQUID_DROPPED=1
+    break
+  fi
+  sleep 0.1
+done
+[[ "$SQUID_DROPPED" == 1 ]] || fail "Squid did not drop all serving processes to UID 13"
 RUNNER_PID=""
 
 stop_uid_processes() {
@@ -148,10 +163,15 @@ stop_uid_processes() {
 
 cleanup() {
   set +e
+  if [[ -n "$RUNNER_PID" ]]; then kill -TERM "$RUNNER_PID" 2>/dev/null || true; fi
   stop_uid_processes "$RUNNER_UID"
   if [[ -n "$RUNNER_PID" ]]; then wait "$RUNNER_PID" 2>/dev/null || true; fi
+  if [[ -n "$SQUID_PID" ]]; then kill -TERM "$SQUID_PID" 2>/dev/null || true; fi
   stop_uid_processes 13
-  if [[ -n "$SQUID_PID" ]]; then wait "$SQUID_PID" 2>/dev/null || true; fi
+  if [[ -n "$SQUID_PID" ]]; then
+    kill -KILL "$SQUID_PID" 2>/dev/null || true
+    wait "$SQUID_PID" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 trap 'exit 143' TERM INT
