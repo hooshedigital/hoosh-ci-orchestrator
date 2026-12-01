@@ -95,11 +95,13 @@ if [[ -e "$DEST" ]]; then
   [[ "$existing_kb" =~ ^[0-9]+$ && "$existing_kb" -le 1048576 ]] || fail "existing runner directory exceeds the 1 GiB rollback-backup limit"
   install -d -o root -g root -m 0700 "$BACKUP_ROOT"
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  BACKUP_CANDIDATE="${BACKUP_ROOT}/.ci-runner-${stamp}.tar.gz.tmp"
   BACKUP_ARCHIVE="${BACKUP_ROOT}/ci-runner-${stamp}.tar.gz"
   tar --exclude='ci-runner/.bootstrap-backups' --exclude='ci-runner/secrets/runner_registration_token' \
-    -czf "$BACKUP_ARCHIVE" -C "$SANDBOX_ROOT" ci-runner
-  chown root:root "$BACKUP_ARCHIVE"
-  chmod 0600 "$BACKUP_ARCHIVE"
+    -czf "$BACKUP_CANDIDATE" -C "$SANDBOX_ROOT" ci-runner
+  chown root:root "$BACKUP_CANDIDATE"
+  chmod 0600 "$BACKUP_CANDIDATE"
+  mv -- "$BACKUP_CANDIDATE" "$BACKUP_ARCHIVE"
   log "Existing runner directory backed up inside the approved sandbox"
 else
   install -d -o root -g root -m 0750 "$DEST"
