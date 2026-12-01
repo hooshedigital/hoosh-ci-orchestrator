@@ -26,7 +26,7 @@ services:
       - ./secrets:/run/secrets:rw
       - ./host-blocks.conf:/etc/squid/host-blocks.conf:ro
       - ./resolv.conf:/etc/resolv.conf:ro
-    networks: [ci]
+    network_mode: bridge
     environment:
       HOOSH_CI_REPOSITORY_URL: ${HOOSH_CI_REPOSITORY_URL:-https://github.com/hooshedigital/hoosh-mcp-source}
       HOOSH_CI_RUNNER_NAME: ${HOOSH_CI_RUNNER_NAME:-hoosh-ci-mcp-01}
@@ -49,9 +49,3 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-networks:
-  ci:
-    name: hoosh-ci-isolated
-    driver: bridge
-    driver_opts:
-      com.docker.network.bridge.enable_icc: "false"

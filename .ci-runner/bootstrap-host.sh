@@ -78,10 +78,6 @@ SOURCE_REMOTE="$(git -C "$SOURCE_DIR/.." remote get-url origin)" || fail "cannot
 if docker container inspect hoosh-ci-runner >/dev/null 2>&1; then
   fail "container hoosh-ci-runner already exists; refusing to replace it"
 fi
-if docker network inspect hoosh-ci-isolated >/dev/null 2>&1; then
-  fail "network hoosh-ci-isolated already exists; refusing to reuse it"
-fi
-
 # Confirm the existing ubuntu GitHub CLI identity can inspect the exact private repository.
 runuser -u ubuntu -- env HOME=/home/ubuntu gh auth status --hostname github.com >/dev/null 2>&1 || fail "ubuntu GitHub CLI session is not authenticated"
 GH_ACCOUNT="$(runuser -u ubuntu -- env HOME=/home/ubuntu gh api user --jq '.login')" || fail "cannot verify GitHub CLI account"
