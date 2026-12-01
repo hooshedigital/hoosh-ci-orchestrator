@@ -76,8 +76,12 @@ iptables -w -F OUTPUT
 iptables -w -P OUTPUT DROP
 # Permit DNS only from Squid. Reject other UIDs before allowing loopback,
 # otherwise a job could bypass the proxy with DNS queries to 127.0.0.11.
-iptables -w -A OUTPUT -d 127.0.0.11/32 -p udp --dport 53 -m owner --uid-owner proxy -j ACCEPT
-iptables -w -A OUTPUT -d 127.0.0.11/32 -p tcp --dport 53 -m owner --uid-owner proxy -j ACCEPT
+# Squid may resolve only through the two explicit Cloudflare DNS servers.
+# Job UID 1001 is denied DNS to these same resolvers by the owner match.
+for dns_ip in 1.1.1.1 1.0.0.1; do
+  iptables -w -A OUTPUT -d "$dns_ip/32" -p udp --dport 53 -m owner --uid-owner proxy -j ACCEPT
+  iptables -w -A OUTPUT -d "$dns_ip/32" -p tcp --dport 53 -m owner --uid-owner proxy -j ACCEPT
+done
 iptables -w -A OUTPUT -p udp --dport 53 -j REJECT
 iptables -w -A OUTPUT -p tcp --dport 53 -j REJECT
 iptables -w -A OUTPUT -o lo -j ACCEPT
