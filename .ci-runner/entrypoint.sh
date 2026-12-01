@@ -102,13 +102,21 @@ setpriv --reuid=13 --regid=13 --clear-groups --bounding-set=-all --inh-caps=-all
 SQUID_PID=$!
 RUNNER_PID=""
 
+stop_process() {
+  local pid="${1:-}"
+  [[ -n "$pid" ]] || return 0
+  kill -TERM "$pid" 2>/dev/null || true
+  for attempt in $(seq 1 30); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  kill -KILL "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+}
+
 cleanup() {
-  if [[ -n "$RUNNER_PID" ]]; then
-    kill "$RUNNER_PID" 2>/dev/null || true
-    wait "$RUNNER_PID" 2>/dev/null || true
-  fi
-  kill "$SQUID_PID" 2>/dev/null || true
-  wait "$SQUID_PID" 2>/dev/null || true
+  stop_process "$RUNNER_PID"
+  stop_process "$SQUID_PID"
 }
 trap cleanup EXIT TERM INT
 
@@ -121,7 +129,7 @@ done
 curl --silent --fail --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 8 https://api.github.com/zen >/dev/null || fail "GitHub proxy egress is unavailable"
 
 if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
-  as_runner /bin/bash -c '
+  timeout --signal=TERM --kill-after=5s 90s as_runner /bin/bash -c '
     set -Eeuo pipefail
     id
     grep -E "^(CapEff|CapBnd|NoNewPrivs):" /proc/self/status
