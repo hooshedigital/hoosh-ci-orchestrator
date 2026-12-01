@@ -100,19 +100,19 @@ ip6tables -w -A OUTPUT -o lo -j ACCEPT
 # Squid validates its configuration during startup; any startup error is captured in cache.log.
 
 # Squid runs as the unprivileged proxy account; it is the only egress identity.
-setpriv --reuid=13 --regid=13 --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs /usr/sbin/squid -N -f /etc/squid/squid.conf &
+setsid setpriv --reuid=13 --regid=13 --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs /usr/sbin/squid -N -f /etc/squid/squid.conf &
 SQUID_PID=$!
 RUNNER_PID=""
 
-stop_process() {
+stop_process_group() {
   local pid="${1:-}"
   [[ -n "$pid" ]] || return 0
-  kill -TERM "$pid" 2>/dev/null || true
+  kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
   for attempt in $(seq 1 30); do
-    kill -0 "$pid" 2>/dev/null || break
+    kill -0 -- "-$pid" 2>/dev/null || break
     sleep 0.1
   done
-  kill -KILL "$pid" 2>/dev/null || true
+  kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
 }
 
