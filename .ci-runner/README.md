@@ -26,7 +26,7 @@ The approved installation directory is:
 2. Create the writable runner state and root-only secret directories:
    - `state`: owner UID/GID 1001, mode 0700.
    - `secrets`: owner root:root, mode 0700.
-3. Copy `.env.example` to `.env` and replace `RUNNER_HOST_PUBLIC_IP` with the server's actual public IPv4.
+3. Copy `.env.example` to `.env` and replace `HOOSH_CI_HOST_PUBLIC_IP` with the server's actual public IPv4.
 4. Copy `host-blocks.conf.example` to `host-blocks.conf` and set its ACL to exactly `acl host_block dst REAL_PUBLIC_IP/32`. The entrypoint refuses to start if the host address is not blocked.
 5. Build and validate the image:
    ```bash
@@ -34,7 +34,7 @@ The approved installation directory is:
    docker compose -f compose.yaml build --pull
    docker compose -f compose.yaml run --rm --no-deps -e CI_RUNNER_SMOKE=1 hoosh-ci-runner
    ```
-6. Generate a short-lived repository registration token for the exact `RUNNER_URL`. Store it at `secrets/runner_registration_token` with owner root:root and mode 0600. Never paste it into chat, a GitHub file, an environment variable or a shell command shown in logs.
+6. Generate a short-lived repository registration token for the exact `HOOSH_CI_REPOSITORY_URL`. Store it at `secrets/runner_registration_token` with owner root:root and mode 0600. Never paste it into chat, a GitHub file, an environment variable or a shell command shown in logs.
 7. Start the service. After successful registration, the entrypoint deletes the one-time token file. Verify the runner is online in that repository's Settings → Actions → Runners.
 8. Keep the runner scoped to the target repository. To move it to another repository, remove the old registration and generate a new repository-specific token; do not broaden access silently.
 
