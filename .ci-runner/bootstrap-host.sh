@@ -63,12 +63,17 @@ rollback_on_exit() {
 trap rollback_on_exit EXIT
 
 [[ "$(id -u)" == 0 ]] || fail "run this bootstrap only through the approved root task"
-for cmd in git docker curl python3 runuser tar gh; do
+for cmd in git docker curl python3 runuser tar gh printenv stat df du install awk find grep; do
   command -v "$cmd" >/dev/null 2>&1 || fail "required host command missing: $cmd"
 done
 docker info >/dev/null 2>&1 || fail "Docker daemon is unavailable"
 docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is unavailable"
 [[ -f "${SOURCE_DIR}/Dockerfile" && -f "${SOURCE_DIR}/compose.yaml" && -f "${SOURCE_DIR}/entrypoint.sh" && -f "${SOURCE_DIR}/squid.conf" && -f "${SOURCE_DIR}/.dockerignore" ]] || fail "runner source files are incomplete"
+SOURCE_SHA="$(printenv HOOSH_CI_SOURCE_SHA || true)"
+[[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "HOOSH_CI_SOURCE_SHA must pin the reviewed source commit"
+ACTUAL_SHA="$(git -C "$SOURCE_DIR/.." rev-parse HEAD)" || fail "cannot identify reviewed source commit"
+SOURCE_REMOTE="$(git -C "$SOURCE_DIR/.." remote get-url origin)" || fail "cannot verify source repository"
+[[ "$ACTUAL_SHA" == "$SOURCE_SHA" && "$SOURCE_REMOTE" == "https://github.com/hooshedigital/hoosh-ci-orchestrator.git" ]] || fail "source repository or commit does not match the reviewed pin"
 
 if docker container inspect hoosh-ci-runner >/dev/null 2>&1; then
   fail "container hoosh-ci-runner already exists; refusing to replace it"
@@ -95,6 +100,10 @@ if [[ -d "$SANDBOX_ROOT" ]]; then
 else
   install -d -o ubuntu -g ubuntu -m 0700 "$SANDBOX_ROOT"
 fi
+MEM_AVAILABLE_KB="$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)"
+[[ "$MEM_AVAILABLE_KB" =~ ^[0-9]+$ && "$MEM_AVAILABLE_KB" -ge 1843200 ]] || fail "at least 1.8 GiB RAM must be available before runner installation"
+DISK_AVAILABLE_KB="$(df -Pk "$SANDBOX_ROOT" | awk 'NR==2 {print $4}')"
+[[ "$DISK_AVAILABLE_KB" =~ ^[0-9]+$ && "$DISK_AVAILABLE_KB" -ge 5242880 ]] || fail "at least 5 GiB disk space must be available"
 
 if [[ -e "$DEST" ]]; then
   DEST_EXISTED=1
@@ -122,6 +131,10 @@ cp -a "${SOURCE_DIR}/." "$DEST/"
 chmod 0755 "$DEST/entrypoint.sh" "$DEST/bootstrap-host.sh"
 install -d -o 1001 -g 1001 -m 0700 "$DEST/state"
 install -d -o root -g root -m 0700 "$DEST/secrets"
+if find "$DEST/state" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+  fail "runner state is not empty; manual reconciliation is required before re-registration"
+fi
+rm -f -- "$TOKEN_FILE"
 
 HOST_IP="$(curl --ipv4 --fail --silent --show-error --max-time 10 https://api.ipify.org | tr -d '\r\n')"
 python3 - "$HOST_IP" <<'PY'
