@@ -92,6 +92,8 @@ ip6tables -w -F FORWARD
 ip6tables -w -P FORWARD DROP
 ip6tables -w -F OUTPUT
 ip6tables -w -P OUTPUT DROP
+ip6tables -w -A OUTPUT -p udp --dport 53 -j REJECT
+ip6tables -w -A OUTPUT -p tcp --dport 53 -j REJECT
 ip6tables -w -A OUTPUT -o lo -j ACCEPT
 
 # Validate ACL/config syntax before starting the proxy.
@@ -132,6 +134,7 @@ done
 curl --silent --fail --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 8 https://api.github.com/zen >/dev/null || fail "GitHub proxy egress is unavailable"
 
 if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
+  set +e
   timeout --signal=TERM --kill-after=5s 90s setpriv --reuid="$RUNNER_UID" --regid="$RUNNER_GID" --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs /bin/bash -c '
     set -Eeuo pipefail
     id
@@ -158,11 +161,15 @@ if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
       echo "ERROR: direct egress succeeded"; exit 21
     fi
     set +e
-    timeout --signal=TERM --kill-after=1s 5s getent ahostsv4 api.github.com >/dev/null 2>&1
+    timeout --signal=TERM --kill-after=1s 5s getent ahostsv4 example.com >/dev/null 2>&1
     dns_status=$?
     set -e
     if [[ "$dns_status" -eq 0 ]]; then
-      echo "ERROR: direct DNS resolution succeeded"; exit 24
+      echo "ERROR: direct DNS resolution succeeded" >&2
+      echo "--- resolver ---" >&2; cat /etc/resolv.conf >&2 || true
+      echo "--- hosts match ---" >&2; grep -n "example.com" /etc/hosts >&2 || true
+      echo "--- output firewall ---" >&2; iptables -S OUTPUT >&2 || true
+      exit 24
     elif [[ "$dns_status" -eq 124 || "$dns_status" -eq 137 ]]; then
       echo "ERROR: direct DNS probe timed out; isolation is unverified"; exit 25
     fi
