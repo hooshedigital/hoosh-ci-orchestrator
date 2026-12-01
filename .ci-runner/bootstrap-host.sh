@@ -159,7 +159,7 @@ chmod 0600 "$TOKEN_FILE"
 docker compose up -d
 
 RUNNER_STATUS=""
-for attempt in $(seq 1 45); do
+for attempt in $(seq 1 60); do
   RUNNER_INFO="$(runuser -u ubuntu -- env HOME=/home/ubuntu gh api \
     "repos/$GITHUB_REPO/actions/runners" \
     --jq ".runners[] | select(.name == \"$RUNNER_NAME\") | [.id,.status] | @tsv" 2>/dev/null || true)"
@@ -174,7 +174,7 @@ for attempt in $(seq 1 45); do
   sleep 2
 done
 
-[[ -n "$RUNNER_ID" && "$RUNNER_STATUS" == "online" ]] || fail "repository runner did not become online within 90 seconds"
+[[ -n "$RUNNER_ID" && "$RUNNER_STATUS" == "online" ]] || fail "repository runner did not become online within 120 seconds"
 [[ ! -e "$TOKEN_FILE" ]] || fail "one-time registration token was not deleted after registration"
 
 HEALTH=""
