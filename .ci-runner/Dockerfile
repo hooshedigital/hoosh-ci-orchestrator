@@ -3,7 +3,7 @@ FROM ghcr.io/actions/actions-runner:2.338.0@sha256:4ffadc0002b2581327e06101fc8c0
 USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl git iptables procps squid util-linux python3 python3-venv python3-pip \
+      ca-certificates curl git gh iptables procps squid util-linux python3 python3-venv python3-pip \
  && (gpasswd -d runner sudo || true) \
  && (gpasswd -d runner docker || true) \
  && rm -f /usr/bin/sudo /usr/bin/sudoedit /usr/sbin/visudo \
