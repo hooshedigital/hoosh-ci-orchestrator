@@ -26,10 +26,10 @@ services:
       - ./host-blocks.conf:/etc/squid/host-blocks.conf:ro
     networks: [ci]
     environment:
-      RUNNER_URL: ${RUNNER_URL:-https://github.com/hooshedigital/hoosh-mcp-source}
-      RUNNER_NAME: ${RUNNER_NAME:-hoosh-ci-mcp-01}
-      RUNNER_LABELS: ${RUNNER_LABELS:-self-hosted,linux,x64,hoosh-ci}
-      RUNNER_HOST_PUBLIC_IP: ${RUNNER_HOST_PUBLIC_IP:?Set RUNNER_HOST_PUBLIC_IP in .env}
+      HOOSH_CI_REPOSITORY_URL: ${HOOSH_CI_REPOSITORY_URL:-https://github.com/hooshedigital/hoosh-mcp-source}
+      HOOSH_CI_RUNNER_NAME: ${HOOSH_CI_RUNNER_NAME:-hoosh-ci-mcp-01}
+      HOOSH_CI_RUNNER_LABELS: ${HOOSH_CI_RUNNER_LABELS:-self-hosted,linux,x64,hoosh-ci}
+      HOOSH_CI_HOST_PUBLIC_IP: ${HOOSH_CI_HOST_PUBLIC_IP:?Set HOOSH_CI_HOST_PUBLIC_IP in .env}
       HTTP_PROXY: http://127.0.0.1:3128
       HTTPS_PROXY: http://127.0.0.1:3128
       http_proxy: http://127.0.0.1:3128
