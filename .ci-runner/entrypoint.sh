@@ -78,8 +78,8 @@ iptables -w -P OUTPUT DROP
 # otherwise a job could bypass the proxy with DNS queries to 127.0.0.11.
 iptables -w -A OUTPUT -d 127.0.0.11/32 -p udp --dport 53 -m owner --uid-owner proxy -j ACCEPT
 iptables -w -A OUTPUT -d 127.0.0.11/32 -p tcp --dport 53 -m owner --uid-owner proxy -j ACCEPT
-iptables -w -A OUTPUT -d 127.0.0.11/32 -p udp --dport 53 -j REJECT
-iptables -w -A OUTPUT -d 127.0.0.11/32 -p tcp --dport 53 -j REJECT
+iptables -w -A OUTPUT -p udp --dport 53 -j REJECT
+iptables -w -A OUTPUT -p tcp --dport 53 -j REJECT
 iptables -w -A OUTPUT -o lo -j ACCEPT
 # No generic ESTABLISHED rule: only Squid's UID may open external TCP sessions.
 iptables -w -A OUTPUT -m owner --uid-owner proxy -p tcp -m multiport --dports 80,443 -j ACCEPT
@@ -116,9 +116,12 @@ stop_process() {
 
 cleanup() {
   stop_process "$RUNNER_PID"
+  pkill -TERM -u 13 2>/dev/null || true
   stop_process "$SQUID_PID"
+  pkill -KILL -u 13 2>/dev/null || true
 }
-trap cleanup EXIT TERM INT
+trap cleanup EXIT
+trap 'exit 143' TERM INT
 
 for attempt in $(seq 1 8); do
   if curl --silent --fail --proxy "$HTTPS_PROXY" --connect-timeout 2 --max-time 3 https://api.github.com/zen >/dev/null; then
@@ -179,6 +182,13 @@ if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
     echo "host_public_ip_block=PASS"
     echo "runner_capabilities=ZERO"
   '
+  SMOKE_STATUS=$?
+  set -e
+  if [[ "$SMOKE_STATUS" -ne 0 ]]; then
+    echo "runner_smoke_failed_status=$SMOKE_STATUS" >&2
+    exit "$SMOKE_STATUS"
+  fi
+  echo "runner_smoke=PASS"
   exit 0
 fi
 
