@@ -4,16 +4,22 @@ USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl git iptables procps squid util-linux python3 python3-venv python3-pip \
- && (apt-get purge -y sudo || true) \
  && (gpasswd -d runner sudo || true) \
  && (gpasswd -d runner docker || true) \
+ && rm -f /usr/bin/sudo /usr/bin/sudoedit /usr/sbin/visudo \
+ && rm -f /etc/sudoers.d/* \
  && rm -rf /var/lib/apt/lists/*
 
 # Keep the immutable runner distribution outside the writable job workspace.
 RUN mkdir -p /opt/runner-dist /home/runner \
  && cp -a /home/runner/. /opt/runner-dist/ \
  && chown -R root:root /opt/runner-dist \
- && chmod -R a-w /opt/runner-dist
+ && chmod -R a-w /opt/runner-dist \
+ && test -x /opt/runner-dist/run.sh \
+ && test -x /opt/runner-dist/config.sh \
+ && test "$(id -u runner)" = "1001" \
+ && test ! -x /usr/bin/sudo \
+ && test ! -x /usr/sbin/visudo
 
 COPY squid.conf /etc/squid/squid.conf
 COPY entrypoint.sh /usr/local/sbin/hoosh-runner-entrypoint
