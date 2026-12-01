@@ -11,6 +11,20 @@ CI_RUNNER_SMOKE="${CI_RUNNER_SMOKE:-0}"
 
 fail() {
   printf 'runner-preflight=FAIL reason=%s\n' "$*" >&2
+  if [[ -f /var/log/squid/cache.log ]]; then
+    echo "--- squid cache log (last 60 lines) ---" >&2
+    tail -n 60 /var/log/squid/cache.log >&2 || true
+  fi
+  if [[ -f /var/log/squid/access.log ]]; then
+    echo "--- squid access log (last 60 lines) ---" >&2
+    tail -n 60 /var/log/squid/access.log >&2 || true
+  fi
+  if command -v iptables >/dev/null 2>&1; then
+    echo "--- container OUTPUT firewall ---" >&2
+    iptables -S OUTPUT >&2 || true
+  fi
+  echo "--- container resolver ---" >&2
+  cat /etc/resolv.conf >&2 || true
   exit 70
 }
 
@@ -47,19 +61,38 @@ fi
 grep -Fqx "acl host_block dst ${HOOSH_CI_HOST_PUBLIC_IP}/32" /etc/squid/host-blocks.conf || fail "host public IP is not blocked by Squid"
 
 # The firewall exists only inside this container's network namespace.
-iptables -F OUTPUT
-iptables -P OUTPUT DROP
-iptables -A OUTPUT -o lo -j ACCEPT
-iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-iptables -A OUTPUT -m owner --uid-owner proxy -p udp -d 127.0.0.11 --dport 53 -j ACCEPT
-iptables -A OUTPUT -m owner --uid-owner proxy -p tcp -d 127.0.0.11 --dport 53 -j ACCEPT
-iptables -A OUTPUT -m owner --uid-owner proxy -p tcp -m multiport --dports 80,443 -j ACCEPT
+# Missing firewall tooling is a hard failure, never a reason to run unfiltered.
+for firewall in iptables ip6tables; do
+  command -v "$firewall" >/dev/null 2>&1 || fail "required firewall tool is missing: $firewall"
+done
 
-if command -v ip6tables >/dev/null 2>&1; then
-  ip6tables -F OUTPUT
-  ip6tables -P OUTPUT DROP
-  ip6tables -A OUTPUT -o lo -j ACCEPT
-fi
+iptables -w -F INPUT
+iptables -w -P INPUT DROP
+iptables -w -A INPUT -i lo -j ACCEPT
+iptables -w -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+iptables -w -F FORWARD
+iptables -w -P FORWARD DROP
+iptables -w -F OUTPUT
+iptables -w -P OUTPUT DROP
+# Permit DNS only from Squid. Reject other UIDs before allowing loopback,
+# otherwise a job could bypass the proxy with DNS queries to 127.0.0.11.
+iptables -w -A OUTPUT -d 127.0.0.11/32 -p udp --dport 53 -m owner --uid-owner proxy -j ACCEPT
+iptables -w -A OUTPUT -d 127.0.0.11/32 -p tcp --dport 53 -m owner --uid-owner proxy -j ACCEPT
+iptables -w -A OUTPUT -d 127.0.0.11/32 -p udp --dport 53 -j REJECT
+iptables -w -A OUTPUT -d 127.0.0.11/32 -p tcp --dport 53 -j REJECT
+iptables -w -A OUTPUT -o lo -j ACCEPT
+# No generic ESTABLISHED rule: only Squid's UID may open external TCP sessions.
+iptables -w -A OUTPUT -m owner --uid-owner proxy -p tcp -m multiport --dports 80,443 -j ACCEPT
+
+ip6tables -w -F INPUT
+ip6tables -w -P INPUT DROP
+ip6tables -w -A INPUT -i lo -j ACCEPT
+ip6tables -w -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+ip6tables -w -F FORWARD
+ip6tables -w -P FORWARD DROP
+ip6tables -w -F OUTPUT
+ip6tables -w -P OUTPUT DROP
+ip6tables -w -A OUTPUT -o lo -j ACCEPT
 
 # Squid runs as the unprivileged proxy account; it is the only egress identity.
 runuser -u proxy -- /usr/sbin/squid -N -f /etc/squid/squid.conf &
@@ -82,6 +115,7 @@ for attempt in $(seq 1 30); do
   fi
   sleep 1
 done
+/usr/sbin/squid -k parse -f /etc/squid/squid.conf || fail "Squid configuration parse failed"
 curl --silent --fail --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 8 https://api.github.com/zen >/dev/null || fail "GitHub proxy egress is unavailable"
 
 if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
@@ -99,6 +133,9 @@ if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
     curl --silent --fail --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 8 https://api.github.com/zen >/dev/null
     if env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy curl --noproxy "*" --connect-timeout 3 --max-time 5 https://api.github.com/zen >/dev/null 2>&1; then
       echo "ERROR: direct egress succeeded"; exit 21
+    fi
+    if getent ahostsv4 api.github.com >/dev/null 2>&1; then
+      echo "ERROR: direct DNS resolution succeeded"; exit 24
     fi
     metadata_status="$(curl --silent --output /dev/null --write-out "%{http_code}" --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 5 http://169.254.169.254/latest/meta-data/ || true)"
     test "$metadata_status" = "403" || { echo "ERROR: metadata endpoint was not denied (HTTP $metadata_status)"; exit 22; }
