@@ -129,7 +129,7 @@ done
 curl --silent --fail --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 8 https://api.github.com/zen >/dev/null || fail "GitHub proxy egress is unavailable"
 
 if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
-  timeout --signal=TERM --kill-after=5s 90s as_runner /bin/bash -c '
+  timeout --signal=TERM --kill-after=5s 90s setpriv --reuid="$RUNNER_UID" --regid="$RUNNER_GID" --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs /bin/bash -c '
     set -Eeuo pipefail
     id
     grep -E "^(CapEff|CapBnd|NoNewPrivs):" /proc/self/status
