@@ -31,6 +31,8 @@ jobs:
           printf 'acl host_block dst 8.8.8.8/32\n' > .ci-runner/host-blocks.conf
           echo "HOOSH_CI_REPOSITORY_URL=https://github.com/hooshedigital/hoosh-mcp-source" >> "$GITHUB_ENV"
           echo "HOOSH_CI_HOST_PUBLIC_IP=8.8.8.8" >> "$GITHUB_ENV"
+      - name: Validate bootstrap shell syntax
+        run: bash -n .ci-runner/entrypoint.sh .ci-runner/bootstrap-host.sh
       - name: Validate Compose model
         run: docker compose -f .ci-runner/compose.yaml config --quiet
       - name: Build pinned runner image
