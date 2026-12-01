@@ -39,10 +39,10 @@ services:
       no_proxy: localhost,127.0.0.1
     healthcheck:
       test: ["CMD-SHELL", "pgrep -f '[R]unner.Listener' >/dev/null"]
-      interval: 30s
+      interval: 15s
       timeout: 5s
-      retries: 3
-      start_period: 90s
+      retries: 4
+      start_period: 30s
     logging:
       driver: json-file
       options:
