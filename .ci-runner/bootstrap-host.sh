@@ -16,6 +16,7 @@ TMP_DIR="$(mktemp -d /tmp/hoosh-ci-runner-bootstrap.XXXXXX)"
 BACKUP_ARCHIVE=""
 RUNNER_ID=""
 SERVICE_STARTED=0
+COMPOSE_READY=0
 SUCCESS=0
 
 log() { printf '[hoosh-ci-bootstrap] %s\n' "$*"; }
@@ -29,7 +30,7 @@ rollback_on_error() {
   trap - ERR
   if [[ "$SUCCESS" != 1 ]]; then
     log "Rollback started"
-    if [[ "$SERVICE_STARTED" == 1 && -d "$DEST" ]]; then
+    if [[ "$COMPOSE_READY" == 1 && -d "$DEST" ]]; then
       (cd "$DEST" && docker compose down --remove-orphans) >/dev/null 2>&1 || true
     fi
     if [[ -n "$RUNNER_ID" ]]; then
@@ -68,13 +69,22 @@ fi
 
 # Confirm the existing ubuntu GitHub CLI identity can read runner inventory before any host mutation.
 runuser -u ubuntu -- env HOME=/home/ubuntu gh auth status --hostname github.com >/dev/null 2>&1 || fail "ubuntu GitHub CLI session is not authenticated"
+GH_ACCOUNT="$(runuser -u ubuntu -- env HOME=/home/ubuntu gh api user --jq '.login')" || fail "cannot verify GitHub CLI account"
+[[ "$GH_ACCOUNT" == "hooshedigital" ]] || fail "GitHub CLI is not authenticated as the repository owner hooshedigital"
+REPO_FULL_NAME="$(runuser -u ubuntu -- env HOME=/home/ubuntu gh api "repos/${GITHUB_REPO}" --jq '.full_name')" || fail "cannot inspect target repository"
+REPO_OWNER="$(runuser -u ubuntu -- env HOME=/home/ubuntu gh api "repos/${GITHUB_REPO}" --jq '.owner.login')" || fail "cannot inspect target repository owner"
+REPO_PRIVATE="$(runuser -u ubuntu -- env HOME=/home/ubuntu gh api "repos/${GITHUB_REPO}" --jq '.private')" || fail "cannot inspect target repository visibility"
+[[ "$REPO_FULL_NAME" == "$GITHUB_REPO" && "$REPO_OWNER" == "hooshedigital" && "$REPO_PRIVATE" == "true" ]] || fail "target repository identity/visibility does not match the approved private source"
 RUNNER_INVENTORY="$(runuser -u ubuntu -- env HOME=/home/ubuntu gh api "repos/${GITHUB_REPO}/actions/runners" --jq '.runners[] | [.id,.name,.status] | @tsv')" || fail "GitHub CLI lacks permission to inspect repository runners"
 if printf '%s\n' "$RUNNER_INVENTORY" | awk -F '\t' -v name="$RUNNER_NAME" '$2 == name { found=1 } END { exit !found }'; then
   fail "runner name already exists in GitHub; refusing duplicate registration"
 fi
 
-install -d -o root -g root -m 0750 "$SANDBOX_ROOT" "$BACKUP_ROOT"
+install -d -o ubuntu -g ubuntu -m 0750 "$SANDBOX_ROOT"
+install -d -o root -g root -m 0700 "$BACKUP_ROOT"
 if [[ -e "$DEST" ]]; then
+  existing_kb="$(du -sk "$DEST" | awk '{print $1}')"
+  [[ "$existing_kb" =~ ^[0-9]+$ && "$existing_kb" -le 1048576 ]] || fail "existing runner directory exceeds the 1 GiB rollback-backup limit"
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   BACKUP_ARCHIVE="${BACKUP_ROOT}/ci-runner-${stamp}.tar.gz"
   tar --exclude='ci-runner/secrets/runner_registration_token' -czf "$BACKUP_ARCHIVE" -C "$SANDBOX_ROOT" ci-runner
@@ -112,6 +122,7 @@ chmod 0644 "${DEST}/host-blocks.conf"
 
 cd "$DEST"
 docker compose config --quiet
+COMPOSE_READY=1
 docker compose build --pull
 docker compose run --rm --no-deps -e CI_RUNNER_SMOKE=1 hoosh-ci-runner
 log "Host-specific image and network smoke passed"
@@ -123,8 +134,8 @@ chown root:root "$TOKEN_FILE"
 chmod 0600 "$TOKEN_FILE"
 [[ -s "$TOKEN_FILE" ]] || fail "GitHub did not issue a runner registration token"
 
-docker compose up -d
 SERVICE_STARTED=1
+docker compose up -d
 
 RUNNER_STATUS=""
 for attempt in $(seq 1 45); do
@@ -132,7 +143,35 @@ for attempt in $(seq 1 45); do
     "repos/${GITHUB_REPO}/actions/runners" \
     --jq ".runners[] | select(.name == \"${RUNNER_NAME}\") | [.id,.status] | @tsv" 2>/dev/null || true)"
   if [[ -n "$RUNNER_INFO" ]]; then
-    IFS=$'\t' read -r RUNNER_ID RUNNER_STATUS <<< "$RUNNER_INFO"
+    IFS=
+  sleep 2
+done
+
+[[ -n "$RUNNER_ID" && "$RUNNER_STATUS" == "online" ]] || fail "repository runner did not become online within 90 seconds"
+[[ ! -e "$TOKEN_FILE" ]] || fail "one-time registration token was not deleted after registration"
+HEALTH=""
+for attempt in $(seq 1 20); do
+  HEALTH="$(docker inspect --format '{{.State.Health.Status}}' hoosh-ci-runner)"
+  [[ "$HEALTH" == "healthy" ]] && break
+  sleep 2
+done
+[[ "$HEALTH" == "healthy" ]] || fail "container healthcheck is not healthy"
+NETWORK_MODE="$(docker inspect --format '{{.HostConfig.NetworkMode}}' hoosh-ci-runner)"
+[[ "$NETWORK_MODE" != "host" ]] || fail "runner unexpectedly uses host networking"
+if docker inspect --format '{{range .Mounts}}{{println .Source}}{{end}}' hoosh-ci-runner | grep -Fq '/var/run/docker.sock'; then
+  fail "Docker socket is mounted into the runner"
+fi
+
+SUCCESS=1
+log "runner_status=online"
+log "container_health=healthy"
+log "registration_token=deleted"
+log "runner_target=${GITHUB_REPO}"
+log "runner_bootstrap=PASS"
+log "backup=${BACKUP_ARCHIVE:-none}"
+\t' read -r candidate_id candidate_status <<< "$RUNNER_INFO"
+    RUNNER_ID="$candidate_id"
+    RUNNER_STATUS="$candidate_status"
     if [[ "$RUNNER_STATUS" == "online" ]]; then
       break
     fi
