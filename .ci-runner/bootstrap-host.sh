@@ -68,7 +68,7 @@ for cmd in git docker curl python3 runuser tar gh printenv stat df du install aw
 done
 docker info >/dev/null 2>&1 || fail "Docker daemon is unavailable"
 docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is unavailable"
-[[ -f "${SOURCE_DIR}/Dockerfile" && -f "${SOURCE_DIR}/compose.yaml" && -f "${SOURCE_DIR}/entrypoint.sh" && -f "${SOURCE_DIR}/squid.conf" && -f "${SOURCE_DIR}/.dockerignore" ]] || fail "runner source files are incomplete"
+[[ -f "${SOURCE_DIR}/Dockerfile" && -f "${SOURCE_DIR}/compose.yaml" && -f "${SOURCE_DIR}/entrypoint.sh" && -f "${SOURCE_DIR}/squid.conf" && -f "${SOURCE_DIR}/resolv.conf" && -f "${SOURCE_DIR}/dns-smoke.py" && -f "${SOURCE_DIR}/.dockerignore" ]] || fail "runner source files are incomplete"
 SOURCE_SHA="$(printenv HOOSH_CI_SOURCE_SHA || true)"
 [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "HOOSH_CI_SOURCE_SHA must pin the reviewed source commit"
 ACTUAL_SHA="$(git -C "$SOURCE_DIR/.." rev-parse HEAD)" || fail "cannot identify reviewed source commit"
@@ -128,7 +128,9 @@ fi
 # From this point, any failure restores the backup or removes only the new sandbox directory.
 DEST_MUTATED=1
 cp -a "${SOURCE_DIR}/." "$DEST/"
-chmod 0755 "$DEST/entrypoint.sh" "$DEST/bootstrap-host.sh"
+chmod 0755 "$DEST/entrypoint.sh" "$DEST/bootstrap-host.sh" "$DEST/dns-smoke.py"
+chown root:root "$DEST/resolv.conf"
+chmod 0444 "$DEST/resolv.conf"
 install -d -o 1001 -g 1001 -m 0700 "$DEST/state"
 install -d -o root -g root -m 0700 "$DEST/secrets"
 if find "$DEST/state" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then

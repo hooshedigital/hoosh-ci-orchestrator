@@ -25,9 +25,7 @@ services:
       - ./state:/home/runner:rw
       - ./secrets:/run/secrets:rw
       - ./host-blocks.conf:/etc/squid/host-blocks.conf:ro
-    dns:
-      - 1.1.1.1
-      - 1.0.0.1
+      - ./resolv.conf:/etc/resolv.conf:ro
     networks: [ci]
     environment:
       HOOSH_CI_REPOSITORY_URL: ${HOOSH_CI_REPOSITORY_URL:-https://github.com/hooshedigital/hoosh-mcp-source}

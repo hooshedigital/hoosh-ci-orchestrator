@@ -23,7 +23,9 @@ RUN mkdir -p /opt/runner-dist /home/runner \
 
 COPY squid.conf /etc/squid/squid.conf
 COPY entrypoint.sh /usr/local/sbin/hoosh-runner-entrypoint
-RUN chmod 0755 /usr/local/sbin/hoosh-runner-entrypoint
+RUN install -d -o root -g root -m 0755 /usr/local/lib/hoosh-ci
+COPY dns-smoke.py /usr/local/lib/hoosh-ci/dns-smoke.py
+RUN chmod 0755 /usr/local/sbin/hoosh-runner-entrypoint /usr/local/lib/hoosh-ci/dns-smoke.py
 
 ENV HOME=/home/runner \
     GH_NO_UPDATE_NOTIFIER=1 \

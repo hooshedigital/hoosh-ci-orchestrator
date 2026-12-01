@@ -44,6 +44,10 @@ fi
 [[ -d /run/secrets ]] || fail "root-only secrets directory is missing"
 [[ "$(stat -c '%u' /run/secrets)" == 0 ]] || fail "secrets directory must be root-owned"
 [[ "$(stat -c '%a' /run/secrets)" == 700 ]] || fail "secrets directory must have mode 0700"
+[[ -r /etc/resolv.conf ]] || fail "static DNS resolver file is missing"
+grep -Fqx "nameserver 1.1.1.1" /etc/resolv.conf || fail "Cloudflare primary resolver is missing"
+grep -Fqx "nameserver 1.0.0.1" /etc/resolv.conf || fail "Cloudflare secondary resolver is missing"
+if grep -Eq "^nameserver[[:space:]]+127\\.0\\.0\\.11([[:space:]]|$)" /etc/resolv.conf; then fail "Docker embedded DNS must not be exposed to runner jobs"; fi
 [[ -r /etc/squid/host-blocks.conf ]] || fail "host block ACL is missing"
 [[ "${HOOSH_CI_REPOSITORY_URL:-}" =~ ^https://github\.com/hooshedigital/(hoosh-mcp-source|CyberPanel-Master|hoosh-cyberagent)$ ]] || fail "HOOSH_CI_REPOSITORY_URL is outside the approved repository allowlist"
 [[ "${HOOSH_CI_RUNNER_NAME:-}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "invalid runner name"
@@ -100,6 +104,20 @@ ip6tables -w -A OUTPUT -p udp --dport 53 -j REJECT
 ip6tables -w -A OUTPUT -p tcp --dport 53 -j REJECT
 ip6tables -w -A OUTPUT -o lo -j ACCEPT
 
+# Fail closed if the DNS policy was not installed exactly as intended.
+iptables -w -C OUTPUT -p udp --dport 53 -j REJECT || fail "UDP DNS deny rule is missing"
+iptables -w -C OUTPUT -p tcp --dport 53 -j REJECT || fail "TCP DNS deny rule is missing"
+ip6tables -w -C OUTPUT -p udp --dport 53 -j REJECT || fail "IPv6 UDP DNS deny rule is missing"
+ip6tables -w -C OUTPUT -p tcp --dport 53 -j REJECT || fail "IPv6 TCP DNS deny rule is missing"
+for dns_ip in 1.1.1.1 1.0.0.1; do
+  iptables -w -C OUTPUT -d "$dns_ip/32" -p udp --dport 53 -m owner --uid-owner proxy -j ACCEPT || fail "Squid UDP DNS allow rule is missing for $dns_ip"
+  iptables -w -C OUTPUT -d "$dns_ip/32" -p tcp --dport 53 -m owner --uid-owner proxy -j ACCEPT || fail "Squid TCP DNS allow rule is missing for $dns_ip"
+done
+if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
+  echo "--- verified container OUTPUT firewall ---"
+  iptables -S OUTPUT
+fi
+
 # Validate ACL/config syntax before starting the proxy.
 # Squid validates its configuration during startup; any startup error is captured in cache.log.
 
@@ -108,23 +126,22 @@ setsid setpriv --reuid=13 --regid=13 --clear-groups --bounding-set=-all --inh-ca
 SQUID_PID=$!
 RUNNER_PID=""
 
-stop_process_group() {
-  local pid="${1:-}"
-  [[ -n "$pid" ]] || return 0
-  kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
-  for attempt in $(seq 1 30); do
-    kill -0 -- "-$pid" 2>/dev/null || break
+stop_uid_processes() {
+  local uid="$1"
+  pkill -TERM -u "$uid" 2>/dev/null || true
+  for attempt in $(seq 1 20); do
+    pgrep -u "$uid" >/dev/null 2>&1 || return 0
     sleep 0.1
   done
-  kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
-  wait "$pid" 2>/dev/null || true
+  pkill -KILL -u "$uid" 2>/dev/null || true
 }
 
 cleanup() {
-  stop_process_group "$RUNNER_PID"
-  pkill -TERM -u 13 2>/dev/null || true
-  stop_process_group "$SQUID_PID"
-  pkill -KILL -u 13 2>/dev/null || true
+  set +e
+  stop_uid_processes "$RUNNER_UID"
+  if [[ -n "$RUNNER_PID" ]]; then wait "$RUNNER_PID" 2>/dev/null || true; fi
+  stop_uid_processes 13
+  if [[ -n "$SQUID_PID" ]]; then wait "$SQUID_PID" 2>/dev/null || true; fi
 }
 trap cleanup EXIT
 trap 'exit 143' TERM INT
@@ -163,23 +180,6 @@ if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
       tail -n 60 /var/log/squid/cache.log >&2 || true
       exit 20
     }
-    if env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy curl --noproxy "*" --connect-timeout 3 --max-time 5 https://api.github.com/zen >/dev/null 2>&1; then
-      echo "ERROR: direct egress succeeded"; exit 21
-    fi
-    set +e
-    timeout --signal=TERM --kill-after=1s 5s getent ahostsv4 example.com >/dev/null 2>&1
-    dns_status=$?
-    set -e
-    if [[ "$dns_status" -eq 0 ]]; then
-      echo "ERROR: direct DNS resolution succeeded" >&2
-      echo "--- resolver ---" >&2; cat /etc/resolv.conf >&2 || true
-      echo "--- hosts match ---" >&2; grep -n "example.com" /etc/hosts >&2 || true
-      echo "--- output firewall ---" >&2; iptables -S OUTPUT >&2 || true
-      exit 24
-    elif [[ "$dns_status" -eq 124 || "$dns_status" -eq 137 ]]; then
-      echo "ERROR: direct DNS probe timed out; isolation is unverified"; exit 25
-    fi
-    echo "direct_dns_block=PASS"
     metadata_status="$(curl --silent --output /dev/null --write-out "%{http_code}" --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 5 http://169.254.169.254/latest/meta-data/ || true)"
     echo "metadata_probe_http=$metadata_status"
     if [[ "$metadata_status" =~ ^2[0-9]{2}$ ]]; then
@@ -190,7 +190,6 @@ if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
     echo "host_public_ip_probe_http=$host_status"
     test "$host_status" = "403" || { echo "ERROR: host public IP was not denied (HTTP $host_status)"; exit 23; }
     echo "proxy_allowlist=PASS"
-    echo "direct_egress_block=PASS"
     echo "metadata_block=PASS"
     echo "host_public_ip_block=PASS"
     echo "runner_capabilities=ZERO"
@@ -201,6 +200,7 @@ if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
     echo "runner_smoke_failed_status=$SMOKE_STATUS" >&2
     exit "$SMOKE_STATUS"
   fi
+  as_runner python3 /usr/local/lib/hoosh-ci/dns-smoke.py
   echo "runner_smoke=PASS"
   exit 0
 fi

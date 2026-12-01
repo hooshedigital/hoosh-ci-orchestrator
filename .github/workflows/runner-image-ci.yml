@@ -28,6 +28,8 @@ jobs:
           sudo chmod 0700 .ci-runner/state
           sudo chown root:root .ci-runner/secrets
           sudo chmod 0700 .ci-runner/secrets
+          sudo chown root:root .ci-runner/resolv.conf
+          sudo chmod 0444 .ci-runner/resolv.conf
           printf 'acl host_block dst 8.8.8.8/32\n' > .ci-runner/host-blocks.conf
           echo "HOOSH_CI_REPOSITORY_URL=https://github.com/hooshedigital/hoosh-mcp-source" >> "$GITHUB_ENV"
           echo "HOOSH_CI_HOST_PUBLIC_IP=8.8.8.8" >> "$GITHUB_ENV"
