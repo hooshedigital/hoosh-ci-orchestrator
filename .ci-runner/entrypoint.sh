@@ -210,7 +210,7 @@ if ! as_runner test -f "$RUNNER_DIR/.runner"; then
   [[ -n "$TOKEN" ]] || fail "runner registration token is empty"
   as_runner "$RUNNER_DIR/config.sh" --unattended --url "$HOOSH_CI_REPOSITORY_URL" --token "$TOKEN" \
     --name "$HOOSH_CI_RUNNER_NAME" --labels "${HOOSH_CI_RUNNER_LABELS:-self-hosted,linux,x64,hoosh-ci}" \
-    --work "$WORK_DIR"
+    --work "$WORK_DIR" --disableupdate
   unset TOKEN
   rm -f "$TOKEN_FILE"
 fi
