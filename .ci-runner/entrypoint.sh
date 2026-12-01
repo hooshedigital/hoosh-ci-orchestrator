@@ -34,6 +34,13 @@ fi
 [[ "${HOOSH_CI_REPOSITORY_URL:-}" =~ ^https://github\.com/hooshedigital/(hoosh-mcp-source|CyberPanel-Master|hoosh-cyberagent)$ ]] || fail "HOOSH_CI_REPOSITORY_URL is outside the approved repository allowlist"
 [[ "${HOOSH_CI_RUNNER_NAME:-}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "invalid runner name"
 [[ "${HOOSH_CI_HOST_PUBLIC_IP:-}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || fail "HOOSH_CI_HOST_PUBLIC_IP must be a public IPv4 address"
+python3 - "${HOOSH_CI_HOST_PUBLIC_IP}" <<'PY'
+import ipaddress
+import sys
+address = ipaddress.ip_address(sys.argv[1])
+if address.version != 4 or not address.is_global:
+    raise SystemExit("HOOSH_CI_HOST_PUBLIC_IP must be a globally routable IPv4 address")
+PY
 if [[ "$CI_RUNNER_SMOKE" != 1 && "$HOOSH_CI_HOST_PUBLIC_IP" == "203.0.113.10" ]]; then
   fail "replace the documentation-only host IP before activation"
 fi
@@ -87,6 +94,7 @@ if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
     test "$(grep "^CapBnd:" /proc/self/status | awk "{print \$2}")" = "0000000000000000"
     grep -q "^NoNewPrivs:[[:space:]]*1$" /proc/self/status
     test ! -S /var/run/docker.sock
+    ! command -v sudo >/dev/null 2>&1
     test ! -r /run/secrets/runner_registration_token
     curl --silent --fail --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 8 https://api.github.com/zen >/dev/null
     if env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy curl --noproxy "*" --connect-timeout 3 --max-time 5 https://api.github.com/zen >/dev/null 2>&1; then
