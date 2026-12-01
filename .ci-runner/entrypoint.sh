@@ -88,7 +88,12 @@ for dns_ip in 1.1.1.1 1.0.0.1; do
 done
 iptables -w -A OUTPUT -p udp --dport 53 -j REJECT
 iptables -w -A OUTPUT -p tcp --dport 53 -j REJECT
-iptables -w -A OUTPUT -o lo -j ACCEPT
+# Docker may DNAT embedded-DNS traffic to an ephemeral loopback port.
+# Jobs may reach only the local Squid listener; never grant blanket loopback egress.
+iptables -w -A OUTPUT -o lo -p tcp --dport 3128 -m owner --uid-owner 0 -j ACCEPT
+iptables -w -A OUTPUT -o lo -p tcp --dport 3128 -m owner --uid-owner "$RUNNER_UID" -j ACCEPT
+iptables -w -A OUTPUT -o lo -m owner --uid-owner proxy -j ACCEPT
+iptables -w -A OUTPUT -o lo -j REJECT
 # No generic ESTABLISHED rule: only Squid's UID may open external TCP sessions.
 iptables -w -A OUTPUT -m owner --uid-owner proxy -p tcp -m multiport --dports 80,443 -j ACCEPT
 
@@ -102,7 +107,7 @@ ip6tables -w -F OUTPUT
 ip6tables -w -P OUTPUT DROP
 ip6tables -w -A OUTPUT -p udp --dport 53 -j REJECT
 ip6tables -w -A OUTPUT -p tcp --dport 53 -j REJECT
-ip6tables -w -A OUTPUT -o lo -j ACCEPT
+ip6tables -w -A OUTPUT -o lo -j REJECT
 
 # Fail closed if the DNS policy was not installed exactly as intended.
 iptables -w -C OUTPUT -p udp --dport 53 -j REJECT || fail "UDP DNS deny rule is missing"
@@ -113,6 +118,11 @@ for dns_ip in 1.1.1.1 1.0.0.1; do
   iptables -w -C OUTPUT -d "$dns_ip/32" -p udp --dport 53 -m owner --uid-owner proxy -j ACCEPT || fail "Squid UDP DNS allow rule is missing for $dns_ip"
   iptables -w -C OUTPUT -d "$dns_ip/32" -p tcp --dport 53 -m owner --uid-owner proxy -j ACCEPT || fail "Squid TCP DNS allow rule is missing for $dns_ip"
 done
+iptables -w -C OUTPUT -o lo -p tcp --dport 3128 -m owner --uid-owner 0 -j ACCEPT || fail "root proxy-loopback rule is missing"
+iptables -w -C OUTPUT -o lo -p tcp --dport 3128 -m owner --uid-owner "$RUNNER_UID" -j ACCEPT || fail "runner proxy-loopback rule is missing"
+iptables -w -C OUTPUT -o lo -m owner --uid-owner proxy -j ACCEPT || fail "Squid loopback rule is missing"
+iptables -w -C OUTPUT -o lo -j REJECT || fail "blanket loopback deny rule is missing"
+ip6tables -w -C OUTPUT -o lo -j REJECT || fail "IPv6 loopback deny rule is missing"
 if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
   echo "--- verified container OUTPUT firewall ---"
   iptables -S OUTPUT

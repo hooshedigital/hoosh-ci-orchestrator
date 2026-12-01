@@ -8,7 +8,7 @@ A repository-scoped, low-resource runner for trusted HooshDigital CI jobs. The d
 - The container shares the host kernel, so it is not equivalent to a dedicated VM. Treat this as a constrained sandbox, not a boundary for arbitrary public/fork PR code.
 - Container root receives only the capabilities needed to configure its own network namespace and drop privileges. The actual Actions runner process executes as UID/GID 1001 with an empty capability bounding/effective set and `no-new-privileges`.
 - The runner user is not in `sudo` or `docker` groups. The job container has no Docker socket.
-- Egress is default-deny at the container firewall. Only Squid's unprivileged UID can initiate outbound HTTP(S), and Squid allows the documented GitHub Actions endpoints plus Python/Node package registries. Private, loopback, link-local, metadata, reserved and the host's public IPv4 destinations are denied.
+- Egress is default-deny at the container firewall. Loopback is also deny-by-default: UID 0 and runner UID 1001 can reach only Squid on TCP 3128, while Squid runs as its own unprivileged UID. This blocks Docker's embedded-DNS DNAT to ephemeral loopback ports. Only Squid can initiate outbound HTTP(S), and Squid allows the documented GitHub Actions endpoints plus Python/Node package registries. Private, loopback, link-local, metadata, reserved and the host's public IPv4 destinations are denied.
 - Runner state is isolated under this directory. The registration token is read from a root-only directory and removed immediately after successful registration.
 - One runner accepts one job at a time. Keep jobs bounded; do not attach Production credentials or deployment secrets to this runner.
 
