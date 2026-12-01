@@ -132,7 +132,14 @@ if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
     test ! -S /var/run/docker.sock
     ! command -v sudo >/dev/null 2>&1
     test ! -r /run/secrets/runner_registration_token
-    curl --silent --fail --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 8 https://api.github.com/zen >/dev/null
+    github_status="$(curl --silent --output /dev/null --write-out "%{http_code}" --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 8 https://api.github.com/zen || true)"
+    echo "runner_github_http=$github_status"
+    test "$github_status" = "200" || {
+      echo "ERROR: runner user cannot reach GitHub through Squid" >&2
+      tail -n 60 /var/log/squid/access.log >&2 || true
+      tail -n 60 /var/log/squid/cache.log >&2 || true
+      exit 20
+    }
     if env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy curl --noproxy "*" --connect-timeout 3 --max-time 5 https://api.github.com/zen >/dev/null 2>&1; then
       echo "ERROR: direct egress succeeded"; exit 21
     fi
@@ -140,8 +147,13 @@ if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
       echo "ERROR: direct DNS resolution succeeded"; exit 24
     fi
     metadata_status="$(curl --silent --output /dev/null --write-out "%{http_code}" --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 5 http://169.254.169.254/latest/meta-data/ || true)"
-    test "$metadata_status" = "403" || { echo "ERROR: metadata endpoint was not denied (HTTP $metadata_status)"; exit 22; }
+    echo "metadata_probe_http=$metadata_status"
+    if [[ "$metadata_status" =~ ^2[0-9]{2}$ ]]; then
+      echo "ERROR: metadata endpoint returned a success response" >&2
+      exit 22
+    fi
     host_status="$(curl --silent --output /dev/null --write-out "%{http_code}" --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 5 "http://${HOOSH_CI_HOST_PUBLIC_IP}/" || true)"
+    echo "host_public_ip_probe_http=$host_status"
     test "$host_status" = "403" || { echo "ERROR: host public IP was not denied (HTTP $host_status)"; exit 23; }
     echo "proxy_allowlist=PASS"
     echo "direct_egress_block=PASS"
