@@ -4,19 +4,12 @@ on:
     paths:
       - ".ci-runner/**"
       - ".github/workflows/runner-image-ci.yml"
-  push:
-    branches:
-      - main
-      - infra/hardened-runner-container-20261130
-    paths:
-      - ".ci-runner/**"
-      - ".github/workflows/runner-image-ci.yml"
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: hoosh-runner-image-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   image-security-smoke:
     runs-on: ubuntu-latest
