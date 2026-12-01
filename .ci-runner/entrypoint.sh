@@ -31,13 +31,13 @@ fi
 [[ "$(stat -c '%u' /run/secrets)" == 0 ]] || fail "secrets directory must be root-owned"
 [[ "$(stat -c '%a' /run/secrets)" == 700 ]] || fail "secrets directory must have mode 0700"
 [[ -r /etc/squid/host-blocks.conf ]] || fail "host block ACL is missing"
-[[ "${RUNNER_URL:-}" =~ ^https://github\.com/hooshedigital/(hoosh-mcp-source|CyberPanel-Master|hoosh-cyberagent)$ ]] || fail "RUNNER_URL is outside the approved repository allowlist"
-[[ "${RUNNER_NAME:-}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "invalid runner name"
-[[ "${RUNNER_HOST_PUBLIC_IP:-}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || fail "RUNNER_HOST_PUBLIC_IP must be a public IPv4 address"
-if [[ "$CI_RUNNER_SMOKE" != 1 && "$RUNNER_HOST_PUBLIC_IP" == "203.0.113.10" ]]; then
+[[ "${HOOSH_CI_REPOSITORY_URL:-}" =~ ^https://github\.com/hooshedigital/(hoosh-mcp-source|CyberPanel-Master|hoosh-cyberagent)$ ]] || fail "HOOSH_CI_REPOSITORY_URL is outside the approved repository allowlist"
+[[ "${HOOSH_CI_RUNNER_NAME:-}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "invalid runner name"
+[[ "${HOOSH_CI_HOST_PUBLIC_IP:-}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || fail "HOOSH_CI_HOST_PUBLIC_IP must be a public IPv4 address"
+if [[ "$CI_RUNNER_SMOKE" != 1 && "$HOOSH_CI_HOST_PUBLIC_IP" == "203.0.113.10" ]]; then
   fail "replace the documentation-only host IP before activation"
 fi
-grep -Fqx "acl host_block dst ${RUNNER_HOST_PUBLIC_IP}/32" /etc/squid/host-blocks.conf || fail "host public IP is not blocked by Squid"
+grep -Fqx "acl host_block dst ${HOOSH_CI_HOST_PUBLIC_IP}/32" /etc/squid/host-blocks.conf || fail "host public IP is not blocked by Squid"
 
 # The firewall exists only inside this container's network namespace.
 iptables -F OUTPUT
@@ -94,7 +94,7 @@ if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
     fi
     metadata_status="$(curl --silent --output /dev/null --write-out "%{http_code}" --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 5 http://169.254.169.254/latest/meta-data/ || true)"
     test "$metadata_status" = "403" || { echo "ERROR: metadata endpoint was not denied (HTTP $metadata_status)"; exit 22; }
-    host_status="$(curl --silent --output /dev/null --write-out "%{http_code}" --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 5 "http://${RUNNER_HOST_PUBLIC_IP}/" || true)"
+    host_status="$(curl --silent --output /dev/null --write-out "%{http_code}" --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 5 "http://${HOOSH_CI_HOST_PUBLIC_IP}/" || true)"
     test "$host_status" = "403" || { echo "ERROR: host public IP was not denied (HTTP $host_status)"; exit 23; }
     echo "proxy_allowlist=PASS"
     echo "direct_egress_block=PASS"
@@ -114,8 +114,8 @@ if ! as_runner test -f "$RUNNER_DIR/.runner"; then
   [[ -f "$TOKEN_FILE" && -r "$TOKEN_FILE" ]] || fail "missing repository-scoped runner registration token"
   TOKEN="$(tr -d '\r\n' < "$TOKEN_FILE")"
   [[ -n "$TOKEN" ]] || fail "runner registration token is empty"
-  as_runner "$RUNNER_DIR/config.sh" --unattended --url "$RUNNER_URL" --token "$TOKEN" \
-    --name "$RUNNER_NAME" --labels "${RUNNER_LABELS:-self-hosted,linux,x64,hoosh-ci}" \
+  as_runner "$RUNNER_DIR/config.sh" --unattended --url "$HOOSH_CI_REPOSITORY_URL" --token "$TOKEN" \
+    --name "$HOOSH_CI_RUNNER_NAME" --labels "${HOOSH_CI_RUNNER_LABELS:-self-hosted,linux,x64,hoosh-ci}" \
     --work "$WORK_DIR"
   unset TOKEN
   rm -f "$TOKEN_FILE"
