@@ -78,9 +78,9 @@ REPO_FULL_NAME="$(runuser -u ubuntu -- env HOME=/home/ubuntu gh api "repos/${GIT
 REPO_OWNER="$(runuser -u ubuntu -- env HOME=/home/ubuntu gh api "repos/${GITHUB_REPO}" --jq '.owner.login')" || fail "cannot inspect target repository owner"
 REPO_PRIVATE="$(runuser -u ubuntu -- env HOME=/home/ubuntu gh api "repos/${GITHUB_REPO}" --jq '.private')" || fail "cannot inspect target repository visibility"
 [[ "$REPO_FULL_NAME" == "$GITHUB_REPO" && "$REPO_OWNER" == "hooshedigital" && "$REPO_PRIVATE" == "true" ]] || fail "target repository identity/visibility does not match the approved private source"
-RUNNER_INVENTORY="$(runuser -u ubuntu -- env HOME=/home/ubuntu gh api "repos/${GITHUB_REPO}/actions/runners" --jq '.runners[] | [.id,.name,.status] | @tsv')" || fail "GitHub CLI lacks permission to inspect repository runners"
-if printf '%s\n' "$RUNNER_INVENTORY" | awk -F '\t' -v name="$RUNNER_NAME" '$2 == name { found=1 } END { exit !found }'; then
-  fail "runner name already exists in GitHub; refusing duplicate registration"
+RUNNER_INVENTORY="$(runuser -u ubuntu -- env HOME=/home/ubuntu gh api "repos/$GITHUB_REPO/actions/runners" --jq '.runners[] | [.id,.name,.status,([.labels[].name] | join(","))] | @tsv')" || fail "GitHub CLI lacks permission to inspect repository runners"
+if printf '%s\n' "$RUNNER_INVENTORY" | awk -F '\t' -v name="$RUNNER_NAME" '$2 == name || $4 ~ /(^|,)hoosh-ci(,|$)/ { found=1 } END { exit !found }'; then
+  fail "runner name or hoosh-ci label already exists in GitHub; refusing duplicate registration"
 fi
 
 if [[ -d "$SANDBOX_ROOT" ]]; then
