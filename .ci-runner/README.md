@@ -22,21 +22,18 @@ The approved installation directory is:
 
 `/home/ubuntu/hoosh-v04-sandbox/ci-runner`
 
-1. Copy this `.ci-runner` directory to that location from the reviewed branch.
-2. Create the writable runner state and root-only secret directories:
-   - `state`: owner UID/GID 1001, mode 0700.
-   - `secrets`: owner root:root, mode 0700.
-3. Copy `.env.example` to `.env` and replace `HOOSH_CI_HOST_PUBLIC_IP` with the server's actual public IPv4.
-4. Copy `host-blocks.conf.example` to `host-blocks.conf` and set its ACL to exactly `acl host_block dst REAL_PUBLIC_IP/32`. The entrypoint refuses to start if the host address is not blocked.
-5. Build and validate the image:
-   ```bash
-   docker compose -f compose.yaml config --quiet
-   docker compose -f compose.yaml build --pull
-   docker compose -f compose.yaml run --rm --no-deps -e CI_RUNNER_SMOKE=1 hoosh-ci-runner
-   ```
-6. Generate a short-lived repository registration token for the exact `HOOSH_CI_REPOSITORY_URL`. Store it at `secrets/runner_registration_token` with owner root:root and mode 0600. Never paste it into chat, a GitHub file, an environment variable or a shell command shown in logs.
-7. Start the service. After successful registration, the entrypoint deletes the one-time token file. Verify the runner is online in that repository's Settings → Actions → Runners.
-8. Keep the runner scoped to the target repository. To move it to another repository, remove the old registration and generate a new repository-specific token; do not broaden access silently.
+The reviewed `bootstrap-host.sh` performs the installation as one bounded operation after independent owner approval:
+
+1. Verifies the exact GitHub CLI identity (`hooshedigital`), private target repository, runner-admin API access, Docker and Compose.
+2. Backs up an existing runner directory (maximum 1 GiB) before replacing source files; it refuses to replace an existing container, network or duplicate GitHub runner.
+3. Detects the host's public IPv4, writes it only to ignored local `.env` and `host-blocks.conf`, and enforces the exact host-IP deny rule.
+4. Builds the pinned image and runs the host-specific isolation smoke before registration.
+5. Generates a short-lived repository registration token using the existing `ubuntu` GitHub CLI login, writes it directly to the root-only ignored secret directory, starts the runner and verifies that it is online.
+6. The container deletes the one-time token after successful registration. The runner is repository-scoped to `hooshedigital/hoosh-mcp-source` and restarts automatically with Docker after a host reboot.
+
+The bootstrap stops and rolls back only its own container/network and runner registration if a gate fails. It never prints or commits a token, reads Production credentials, changes the host firewall or modifies existing application services. If the existing GitHub CLI identity lacks repository runner-administration permission, it stops without attempting a broader credential workaround.
+
+Do not run the script manually outside the approved root-task flow. The source branch and exact commit must be reviewed before the root task invokes it.
 
 ## Verification and rollback
 
