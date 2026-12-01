@@ -18,9 +18,9 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=128m
       - /run:rw,noexec,nosuid,nodev,size=16m
-      - /run/squid:rw,noexec,nosuid,nodev,size=8m,uid=13,gid=13,mode=0750
-      - /var/log/squid:rw,noexec,nosuid,nodev,size=16m,uid=13,gid=13,mode=0750
-      - /var/spool/squid:rw,noexec,nosuid,nodev,size=32m,uid=13,gid=13,mode=0750
+      - /run/squid:rw,noexec,nosuid,nodev,size=8m,uid=0,gid=13,mode=0770
+      - /var/log/squid:rw,noexec,nosuid,nodev,size=16m,uid=0,gid=13,mode=0770
+      - /var/spool/squid:rw,noexec,nosuid,nodev,size=32m,uid=0,gid=13,mode=0770
     volumes:
       - ./state:/home/runner:rw
       - ./secrets:/run/secrets:rw

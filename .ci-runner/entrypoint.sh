@@ -138,8 +138,11 @@ fi
 # Squid starts under the container's constrained root identity only so it can
 # perform its documented cache_effective_user privilege drop before serving requests.
 # The serving process must run as UID/GID 13 (proxy); it is the only egress identity.
+SAVED_UMASK="$(umask)"
+umask 007
 setsid /usr/sbin/squid -N -f /etc/squid/squid.conf &
 SQUID_PID=$!
+umask "$SAVED_UMASK"
 SQUID_DROPPED=0
 for attempt in $(seq 1 20); do
   if ps -C squid -o uid= | awk 'NF { seen=1; if ($1 != 13) bad=1 } END { exit !(seen && !bad) }'; then
