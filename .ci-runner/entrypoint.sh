@@ -112,8 +112,8 @@ cleanup() {
 }
 trap cleanup EXIT TERM INT
 
-for attempt in $(seq 1 30); do
-  if curl --silent --fail --proxy "$HTTPS_PROXY" --connect-timeout 2 --max-time 5 https://api.github.com/zen >/dev/null; then
+for attempt in $(seq 1 8); do
+  if curl --silent --fail --proxy "$HTTPS_PROXY" --connect-timeout 2 --max-time 3 https://api.github.com/zen >/dev/null; then
     break
   fi
   sleep 1
@@ -143,9 +143,16 @@ if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
     if env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy curl --noproxy "*" --connect-timeout 3 --max-time 5 https://api.github.com/zen >/dev/null 2>&1; then
       echo "ERROR: direct egress succeeded"; exit 21
     fi
-    if getent ahostsv4 api.github.com >/dev/null 2>&1; then
+    set +e
+    timeout --signal=TERM --kill-after=1s 5s getent ahostsv4 api.github.com >/dev/null 2>&1
+    dns_status=$?
+    set -e
+    if [[ "$dns_status" -eq 0 ]]; then
       echo "ERROR: direct DNS resolution succeeded"; exit 24
+    elif [[ "$dns_status" -eq 124 || "$dns_status" -eq 137 ]]; then
+      echo "ERROR: direct DNS probe timed out; isolation is unverified"; exit 25
     fi
+    echo "direct_dns_block=PASS"
     metadata_status="$(curl --silent --output /dev/null --write-out "%{http_code}" --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 5 http://169.254.169.254/latest/meta-data/ || true)"
     echo "metadata_probe_http=$metadata_status"
     if [[ "$metadata_status" =~ ^2[0-9]{2}$ ]]; then
