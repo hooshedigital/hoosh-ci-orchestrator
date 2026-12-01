@@ -117,9 +117,9 @@ stop_process_group() {
 }
 
 cleanup() {
-  stop_process "$RUNNER_PID"
+  stop_process_group "$RUNNER_PID"
   pkill -TERM -u 13 2>/dev/null || true
-  stop_process "$SQUID_PID"
+  stop_process_group "$SQUID_PID"
   pkill -KILL -u 13 2>/dev/null || true
 }
 trap cleanup EXIT
