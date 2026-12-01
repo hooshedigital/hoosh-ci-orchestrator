@@ -2,6 +2,7 @@
 """Fail-closed network policy probes for the unprivileged GitHub Actions runner."""
 from __future__ import annotations
 
+import os
 import socket
 import struct
 from pathlib import Path
@@ -43,6 +44,12 @@ def expect_tcp_blocked(address: str, port: int) -> None:
     finally:
         sock.close()
 
+
+if os.environ.get("DNS_SMOKE_STUB_ONLY") == "1":
+    expect_udp_blocked(DOCKER_STUB)
+    expect_tcp_blocked(DOCKER_STUB, 53)
+    print("docker_dns_stub_block=PASS")
+    raise SystemExit(0)
 
 resolver_lines = {line.strip() for line in Path("/etc/resolv.conf").read_text().splitlines()}
 if "nameserver 1.1.1.1" not in resolver_lines or "nameserver 1.0.0.1" not in resolver_lines:

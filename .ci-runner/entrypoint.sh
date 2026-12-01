@@ -97,8 +97,11 @@ iptables -w -A OUTPUT -p tcp --dport 53 -j REJECT
 # Squid uses loopback UDP/TCP IPC on 127.0.0.1 during startup.
 # Root and Squid may use that address only; the Docker DNS stub 127.0.0.11
 # and every other loopback destination remain denied. Jobs get only TCP 3128.
-iptables -w -A OUTPUT -d 127.0.0.1/32 -o lo -m owner --uid-owner 0 -j ACCEPT
-iptables -w -A OUTPUT -d 127.0.0.1/32 -o lo -m owner --uid-owner proxy -j ACCEPT
+# Squid uses loopback IPC during startup. Trusted service identities may use
+# loopback except Docker's embedded DNS stub; job UID 1001 gets only TCP 3128.
+iptables -w -A OUTPUT -d 127.0.0.11/32 -o lo -j REJECT
+iptables -w -A OUTPUT -o lo -m owner --uid-owner 0 -j ACCEPT
+iptables -w -A OUTPUT -o lo -m owner --uid-owner proxy -j ACCEPT
 iptables -w -A OUTPUT -o lo -p tcp --dport 3128 -m owner --uid-owner "$RUNNER_UID" -j ACCEPT
 iptables -w -A OUTPUT -o lo -j REJECT
 # No generic ESTABLISHED rule: only Squid's UID may open external TCP sessions.
@@ -114,6 +117,8 @@ ip6tables -w -F OUTPUT
 ip6tables -w -P OUTPUT DROP
 ip6tables -w -A OUTPUT -p udp --dport 53 -j REJECT
 ip6tables -w -A OUTPUT -p tcp --dport 53 -j REJECT
+ip6tables -w -A OUTPUT -d ::1/128 -o lo -m owner --uid-owner 0 -j ACCEPT
+ip6tables -w -A OUTPUT -d ::1/128 -o lo -m owner --uid-owner proxy -j ACCEPT
 ip6tables -w -A OUTPUT -o lo -j REJECT
 
 # Fail closed if the DNS policy was not installed exactly as intended.
@@ -125,10 +130,13 @@ for dns_ip in 1.1.1.1 1.0.0.1; do
   iptables -w -C OUTPUT -d "$dns_ip/32" -p udp --dport 53 -m owner --uid-owner proxy -j ACCEPT || fail "Squid UDP DNS allow rule is missing for $dns_ip"
   iptables -w -C OUTPUT -d "$dns_ip/32" -p tcp --dport 53 -m owner --uid-owner proxy -j ACCEPT || fail "Squid TCP DNS allow rule is missing for $dns_ip"
 done
-iptables -w -C OUTPUT -d 127.0.0.1/32 -o lo -m owner --uid-owner 0 -j ACCEPT || fail "root Squid IPC loopback rule is missing"
-iptables -w -C OUTPUT -d 127.0.0.1/32 -o lo -m owner --uid-owner proxy -j ACCEPT || fail "Squid IPC loopback rule is missing"
+iptables -w -C OUTPUT -d 127.0.0.11/32 -o lo -j REJECT || fail "Docker DNS stub deny rule is missing"
+iptables -w -C OUTPUT -o lo -m owner --uid-owner 0 -j ACCEPT || fail "root Squid IPC loopback rule is missing"
+iptables -w -C OUTPUT -o lo -m owner --uid-owner proxy -j ACCEPT || fail "Squid IPC loopback rule is missing"
 iptables -w -C OUTPUT -o lo -p tcp --dport 3128 -m owner --uid-owner "$RUNNER_UID" -j ACCEPT || fail "runner proxy-loopback rule is missing"
 iptables -w -C OUTPUT -o lo -j REJECT || fail "blanket loopback deny rule is missing"
+ip6tables -w -C OUTPUT -d ::1/128 -o lo -m owner --uid-owner 0 -j ACCEPT || fail "root IPv6 IPC loopback rule is missing"
+ip6tables -w -C OUTPUT -d ::1/128 -o lo -m owner --uid-owner proxy -j ACCEPT || fail "Squid IPv6 IPC loopback rule is missing"
 ip6tables -w -C OUTPUT -o lo -j REJECT || fail "IPv6 loopback deny rule is missing"
 if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
   echo "--- verified container OUTPUT firewall ---"
@@ -238,6 +246,8 @@ if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
   fi
   echo "== root network identity smoke =="
   python3 /usr/local/lib/hoosh-ci/dns-smoke.py
+  echo "== Squid DNS-stub isolation smoke =="
+  as_proxy env DNS_SMOKE_STUB_ONLY=1 python3 /usr/local/lib/hoosh-ci/dns-smoke.py
   echo "== runner network identity smoke =="
   as_runner python3 /usr/local/lib/hoosh-ci/dns-smoke.py
   echo "runner_smoke=PASS"
