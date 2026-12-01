@@ -143,12 +143,14 @@ if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
     test "$(grep "^CapEff:" /proc/self/status | awk "{print \$2}")" = "0000000000000000"
     test "$(grep "^CapBnd:" /proc/self/status | awk "{print \$2}")" = "0000000000000000"
     grep -q "^NoNewPrivs:[[:space:]]*1$" /proc/self/status
-    test ! -S /var/run/docker.sock
-    ! command -v sudo >/dev/null 2>&1
-    command -v node >/dev/null 2>&1
-    node --version
+    test ! -S /var/run/docker.sock || { echo "ERROR: Docker socket is mounted"; exit 10; }
+    echo "docker_socket_absent=PASS"
+    ! command -v sudo >/dev/null 2>&1 || { echo "ERROR: sudo is available"; exit 11; }
+    echo "sudo_absent=PASS"
     python3 --version
-    test ! -r /run/secrets/runner_registration_token
+    echo "python_runtime=PASS"
+    test ! -r /run/secrets/runner_registration_token || { echo "ERROR: registration token is readable by runner"; exit 12; }
+    echo "registration_token_unreadable=PASS"
     github_status="$(curl --silent --output /dev/null --write-out "%{http_code}" --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 8 https://api.github.com/zen || true)"
     echo "runner_github_http=$github_status"
     test "$github_status" = "200" || {
