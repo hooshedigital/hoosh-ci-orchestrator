@@ -17,16 +17,16 @@ The scheduler accepts only an owner-controlled private manifest of absolute appr
 
 ## Current operational boundary
 
-The V0.5 coordinator source is installed on the dedicated Hoosh CI host. Its additive evidence-table migration preserved existing queue records. Host validation on 2026-12-02 passed 23 coordinator/scheduler tests and a synthetic Docker end-to-end job; the receipt was accepted, a tampered log was rejected, and the original log was restored and re-verified. The systemd timer and shared Native CI admission lock are separately managed host services.
+The V0.5 coordinator source was installed on the dedicated Hoosh CI host and validated on 2026-12-02. V0.6 adds two code-owned test profiles (`python-tests` and `local-ci-tests`) and is merged on `main` at `1c24f8a902f763a1d149fec536626f8df6c53f21`. GitHub Actions run [46934265183](https://github.com/hooshedigital/hoosh-ci-orchestrator/actions/runs/46934265183) passed 25 unit tests and the synthetic Docker end-to-end acceptance, including receipt generation and tampered-log rejection. **Host rollout of V0.6 has not yet been verified**; it requires a fresh owner-approved host session.
 
 At the time of this documentation update, the private admission manifest is intentionally empty. This means the scheduler is healthy but has no real project commits admitted. Project intake, per-project dependency images, cryptographically signed attestations, artifact promotion, Production deployment, and automatic rollback remain separate work.
 
-## Operator documentation
+## V0.6 project test profiles\n\nTwo fixed, code-owned profiles are available: `python-tests` discovers `tests/test_*.py`, and `local-ci-tests` discovers `local-ci/test_*.py`. The manifest may select only these identifiers; it cannot provide shell commands, paths, or arbitrary arguments. The selected profile and fixed script hash are bound into the receipt. Existing V0.5 records are migrated additively. These profiles do not enroll projects automatically.\n\n## Operator documentation
 
 - [Local CI worker and evidence](local-ci/README.md)
 - [Scheduling, admission policy, and shared lock](local-ci/SCHEDULING.md)
 
-Public workflow evidence: [V0.5 coordinator tests and Docker E2E](https://github.com/hooshedigital/hoosh-ci-orchestrator/actions/runs/46912843070).
+Public workflow evidence: [V0.6 coordinator tests and Docker E2E](https://github.com/hooshedigital/hoosh-ci-orchestrator/actions/runs/46934265183).
 
 ---
 
