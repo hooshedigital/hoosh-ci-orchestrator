@@ -1,0 +1,9 @@
+[Unit]
+Description=Hoosh Local CI bounded scheduler
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=2min
+RandomizedDelaySec=15s
+Unit=hoosh-local-ci.service
+[Install]
+WantedBy=timers.target

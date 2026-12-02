@@ -1,0 +1,26 @@
+[Unit]
+Description=Hoosh Local CI bounded scheduling tick
+After=docker.service
+Requires=docker.service
+ConditionPathExists=/etc/hoosh-local-ci/policy.json
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/hoosh-local-ci/scheduler.py --state-dir /var/lib/hoosh-local-ci --policy /etc/hoosh-local-ci/policy.json
+TimeoutStartSec=1200
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/hoosh-local-ci
