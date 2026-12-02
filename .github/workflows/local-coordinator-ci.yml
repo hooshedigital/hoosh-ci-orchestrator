@@ -16,3 +16,49 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s local-ci -p 'test_*.py' -v
+      - name: End-to-end local worker with synthetic Git source and Docker
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          # Public synthetic fixture only; the worker itself uses the resolved immutable digest.
+          docker pull python:3.12-slim
+          image="$(docker image inspect python:3.12-slim --format '{{index .RepoDigests 0}}')"
+          root="$(mktemp -d "$RUNNER_TEMP/hoosh-local-ci.XXXXXX")"
+          repo="$root/repo"
+          state="$root/state"
+          mkdir -p "$repo/tests"
+          git -C "$repo" init -q
+          git -C "$repo" config user.name Fixture
+          git -C "$repo" config user.email fixture@example.invalid
+          cat > "$repo/tests/test_fixture.py" <<'PY'
+          import os
+          import unittest
+          from pathlib import Path
+          class TestSandbox(unittest.TestCase):
+              def test_isolation(self):
+                  self.assertEqual(os.getuid(), 1001)
+                  self.assertFalse(Path("/var/run/docker.sock").exists())
+                  status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":" in line)
+                  self.assertEqual(int(status["CapEff"].strip(), 16), 0)
+                  self.assertEqual(status["NoNewPrivs"].strip(), "1")
+                  self.assertFalse(any(line.split()[1] == "00000000" for line in Path("/proc/net/route").read_text().splitlines()[1:]))
+                  with self.assertRaises(OSError):
+                      Path("/source/blocked").write_text("no")
+                  Path("/work/writable").write_text("yes")
+          PY
+          git -C "$repo" add tests
+          git -C "$repo" commit -qm fixture
+          sha="$(git -C "$repo" rev-parse HEAD)"
+          echo 'uncommitted source must not enter the sandbox' > "$repo/tests/test_fixture.py"
+          job="$(python3 local-ci/coordinator.py --state-dir "$state" enqueue --repo "$repo" --sha "$sha" --image "$image")"
+          python3 local-ci/coordinator.py --state-dir "$state" work-once
+          python3 local-ci/coordinator.py --state-dir "$state" status
+          cat "$state/$job.log"
+          python3 - "$state" "$job" <<'PY'
+          import pathlib, sqlite3, sys
+          state, job = pathlib.Path(sys.argv[1]), sys.argv[2]
+          with sqlite3.connect(state / "queue.sqlite3") as db:
+              assert db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone() == ("passed",)
+          assert "discovered_tests= 1" in (state / (job + ".log")).read_text()
+          PY
+          test -z "$(docker ps -aq --filter "name=^/hoosh-local-ci-$job$")"
