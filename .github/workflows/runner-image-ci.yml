@@ -1,0 +1,46 @@
+name: Isolated runner image CI
+on:
+  pull_request:
+    paths:
+      - ".ci-runner/**"
+      - ".github/workflows/runner-image-ci.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hoosh-runner-image-ci
+  cancel-in-progress: false
+jobs:
+  image-security-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare disposable smoke configuration
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p .ci-runner/state .ci-runner/secrets
+          sudo chown 1001:1001 .ci-runner/state
+          sudo chmod 0700 .ci-runner/state
+          sudo chown root:root .ci-runner/secrets
+          sudo chmod 0700 .ci-runner/secrets
+          sudo chown root:root .ci-runner/resolv.conf
+          sudo chmod 0444 .ci-runner/resolv.conf
+          printf 'acl host_block dst 8.8.8.8/32\n' > .ci-runner/host-blocks.conf
+          echo "HOOSH_CI_REPOSITORY_URL=https://github.com/hooshedigital/hoosh-mcp-source" >> "$GITHUB_ENV"
+          echo "HOOSH_CI_HOST_PUBLIC_IP=8.8.8.8" >> "$GITHUB_ENV"
+      - name: Validate bootstrap shell syntax
+        run: bash -n .ci-runner/entrypoint.sh .ci-runner/bootstrap-host.sh
+      - name: Validate Compose model
+        run: docker compose -f .ci-runner/compose.yaml config --quiet
+      - name: Build pinned runner image
+        run: docker compose -f .ci-runner/compose.yaml build --pull
+      - name: Test container isolation and egress policy
+        run: timeout --signal=TERM --kill-after=10s 90s docker compose -f .ci-runner/compose.yaml run --rm --no-deps -e CI_RUNNER_SMOKE=1 hoosh-ci-runner
+      - name: Tear down smoke resources
+        if: always()
+        run: docker compose -f .ci-runner/compose.yaml down --remove-orphans

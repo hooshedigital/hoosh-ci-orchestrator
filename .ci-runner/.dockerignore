@@ -1,0 +1,5 @@
+**
+!Dockerfile
+!entrypoint.sh
+!squid.conf
+!dns-smoke.py
