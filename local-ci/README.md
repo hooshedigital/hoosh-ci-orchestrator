@@ -8,7 +8,7 @@ The operator-owned systemd timer invokes a bounded scheduler. The scheduler read
 
 The worker exports the exact Git commit, excluding untracked and modified worktree content, and executes only the fixed Python unittest profile inside an already-present, digest-pinned image. No arbitrary command is accepted. The container has no network, Docker socket, or deployment credentials; source is read-only, execution uses a non-root identity, and CPU, memory, PIDs, runtime, log size, and temporary storage are bounded.
 
-## V0.4/V0.5 behavior
+## V0.4/V0.5/V0.6 behavior
 
 - A shared nonblocking host lock coordinates this worker with the enrolled Native CI profiles. A busy lock defers work before a job is claimed; there is no tight retry loop.
 - The scheduler has a bounded history and queue. Duplicate repo + commit + image admissions reuse the existing job identity.
@@ -27,7 +27,7 @@ Use only reviewed local paths and exact commit IDs. These examples are templates
     python3 coordinator.py --state-dir "$CI_STATE" receipt --job <job-id>
     python3 -m unittest discover -s . -p 'test_*.py' -v
 
-The scheduler manifest is deliberately owner-managed. Do not give PARSA, a public endpoint, a fork, or an arbitrary agent Docker access or write access to the manifest. The currently deployed manifest was empty at the last verification; the timer therefore records idle ticks and does not imply that real project heads are being tested.
+The scheduler manifest is deliberately owner-managed. Do not give PARSA, a public endpoint, a fork, or an arbitrary agent Docker access or write access to the manifest. The host manifest was empty at the last recorded verification. V0.6 host rollout has not been verified yet, so do not assume the deployed host accepts the new profile identifiers. Idle ticks do not imply that real project heads are being tested.
 
 ## Host verification (2026-12-02)
 
@@ -42,6 +42,6 @@ The scheduler manifest is deliberately owner-managed. Do not give PARSA, a publi
 
 This is CI, not CD. It does not fetch remote GitHub commits, build arbitrary project dependency images, sign attestations, publish artifacts, promote releases, deploy applications, or perform automatic Production rollback. Those capabilities require separate designs, permissions, tests, and owner-approved rollout.
 
-## Allowlisted test profiles (V0.6 candidate)
+## Allowlisted test profiles (V0.6 merged; host rollout pending)
 
-The manifest may optionally select a static profile identifier; it cannot supply shell code, test paths or arbitrary arguments. `python-tests` discovers `tests/test_*.py`; `local-ci-tests` discovers `local-ci/test_*.py`, matching this repository's actual layout. The selected profile identifier and its fixed script hash are included in each receipt. Existing V0.5 database rows migrate additively to `python-tests`; an existing repo/commit/image identity cannot silently change profile. Unknown profiles fail closed. No live project is admitted by changing the profile registry alone; the operator still controls the exact-commit manifest.
+V0.6 is merged into the public `main` branch. The manifest may optionally select a static profile identifier; it cannot supply shell code, test paths or arbitrary arguments. `python-tests` discovers `tests/test_*.py`; `local-ci-tests` discovers `local-ci/test_*.py`, matching this repository's actual layout. The selected profile identifier and its fixed script hash are included in each receipt. Existing V0.5 database rows migrate additively to `python-tests`; an existing repo/commit/image identity cannot silently change profile. Unknown profiles fail closed. No live project is admitted by changing the profile registry alone; the operator still controls the exact-commit manifest.
