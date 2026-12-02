@@ -89,6 +89,35 @@ class CoordinatorTests(unittest.TestCase):
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.assertEqual(result.returncode, 0, result.stdout)
 
+    def test_capacity_defers_without_claiming(self):
+        ident = ci.enqueue(self.db, self.repo, self.sha, IMAGE)
+        with patch.object(ci, "capacity", return_value="memory"):
+            self.assertEqual(ci.run_one(self.db, self.state), "deferred:memory")
+        self.assertEqual(self.db.execute("SELECT state FROM jobs WHERE id=?", (ident,)).fetchone()[0], "queued")
+
+    def test_history_bound_preserves_existing_deduplication(self):
+        with patch.object(ci, "MAX_JOBS", 1):
+            ident = ci.enqueue(self.db, self.repo, self.sha, IMAGE)
+            self.assertEqual(ci.enqueue(self.db, self.repo, self.sha, IMAGE), ident)
+            with self.assertRaises(ValueError):
+                ci.enqueue(self.db, self.repo, self.sha, IMAGE[:-1] + "b")
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+
+    def test_interrupted_export_removed_only_after_container_cleanup(self):
+        ident = ci.enqueue(self.db, self.repo, self.sha, IMAGE)
+        ci.claim(self.db)
+        export = self.state / ("export-" + ident)
+        export.mkdir()
+        (export / "source").write_text("fixture")
+        with patch.object(ci, "cleanup", side_effect=RuntimeError("unavailable")):
+            with self.assertRaises(RuntimeError):
+                ci.run_one(self.db, self.state)
+        self.assertTrue(export.exists())
+        with patch.object(ci, "cleanup"):
+            self.assertIsNone(ci.run_one(self.db, self.state))
+        self.assertFalse(export.exists())
+        self.assertEqual(self.db.execute("SELECT state FROM jobs").fetchone()[0], "interrupted")
+
     def test_cleanup_failure_prevents_new_claim(self):
         ci.enqueue(self.db, self.repo, self.sha, IMAGE)
         ci.claim(self.db)

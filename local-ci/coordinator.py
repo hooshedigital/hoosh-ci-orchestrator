@@ -8,10 +8,11 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import resource
+import shutil
+import time
 import sqlite3
 import subprocess
 import tarfile
-import tempfile
 import uuid
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -19,6 +20,9 @@ IMAGE = re.compile(r"[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}\Z")
 JOB = re.compile(r"[0-9a-f]{32}\Z")
 LIMIT = 64 * 1024 * 1024
 LOG_LIMIT = 4 * 1024 * 1024
+MAX_JOBS = 128  # bounded history; archive explicitly before creating a new state directory
+MIN_AVAILABLE_KIB = 1536 * 1024
+MIN_FREE_BYTES = 3 * 1024**3
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
 ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1",
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_NO_REPLACE_OBJECTS": "1",
@@ -59,6 +63,7 @@ def init(root):
         image TEXT NOT NULL, state TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
         created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(repo,sha,image))""")
+    db.execute("CREATE INDEX IF NOT EXISTS jobs_state_idx ON jobs(state)")
     return db
 
 
@@ -68,11 +73,22 @@ def enqueue(db, repo, sha, image):
     repo = str(Path(repo).resolve(strict=True))
     if command(["git", "-C", repo, "rev-parse", "--verify", sha + "^{commit}"]) != sha:
         raise ValueError("commit not found in approved local checkout")
-    with db:
-        db.execute("INSERT OR IGNORE INTO jobs(id,repo,sha,image,state) VALUES(?,?,?,?,'queued')",
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        existing = db.execute("SELECT id FROM jobs WHERE repo=? AND sha=? AND image=?",
+                              (repo, sha, image)).fetchone()
+        if existing:
+            db.commit()
+            return existing["id"]
+        if db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] >= MAX_JOBS:
+            raise ValueError("state history limit reached; operator archival required")
+        db.execute("INSERT INTO jobs(id,repo,sha,image,state) VALUES(?,?,?,?,'queued')",
                    (job_id, repo, sha, image))
-    return db.execute("SELECT id FROM jobs WHERE repo=? AND sha=? AND image=?",
-                      (repo, sha, image)).fetchone()["id"]
+        db.commit()
+        return job_id
+    except BaseException:
+        db.rollback()
+        raise
 
 
 def claim(db):
@@ -166,27 +182,60 @@ def docker_args(job, source):
                      job["image"], "-ec", SCRIPT]
 
 
+def capacity(root):
+    """Fail closed before claiming a job if host headroom is inadequate."""
+    available = None
+    with open("/proc/meminfo", encoding="ascii") as info:
+        for line in info:
+            if line.startswith("MemAvailable:"):
+                available = int(line.split()[1])
+                break
+    if available is None or available < MIN_AVAILABLE_KIB:
+        return "memory"
+    if shutil.disk_usage(root).free < MIN_FREE_BYTES:
+        return "disk"
+    return None
+
+
+def clear_export(root, job_id):
+    # The worker owns this private state directory. Only its exact job export
+    # is eligible for deletion, and only after container cleanup is verified.
+    path = root / ("export-" + job_id)
+    if path.is_symlink() or (path.exists() and not path.is_dir()):
+        raise RuntimeError("unsafe export path")
+    if path.exists():
+        shutil.rmtree(path)
+
+
 def run_one(db, root):
     # A worker must own the lock before reconciling interrupted jobs or claiming work.
     with (root / "worker.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         for old in db.execute("SELECT id FROM jobs WHERE state='running'").fetchall():
             cleanup(old["id"])
+            clear_export(root, old["id"])
             finish(db, old["id"], "interrupted", "worker disappeared; no automatic retry")
+        if not db.execute("SELECT 1 FROM jobs WHERE state='queued' LIMIT 1").fetchone():
+            return None
+        reason = capacity(root)
+        if reason:
+            return "deferred:" + reason
         job = claim(db)
         if job is None:
             return None
         state, detail = "failed", "internal error"
+        started = time.monotonic()
         try:
-            with tempfile.TemporaryDirectory(prefix="export-", dir=root) as work:
-                source = Path(work) / "source"
-                export(job["repo"], job["sha"], source)
-                with (root / (job["id"] + ".log")).open("xb") as log:
-                    result = subprocess.run(docker_args(job, source), stdout=log,
-                                            stderr=subprocess.STDOUT, env=ENV, timeout=300,
-                                            preexec_fn=cap(LOG_LIMIT))
-                state = "passed" if result.returncode == 0 else "failed"
-                detail = "exit=" + str(result.returncode)
+            work = root / ("export-" + job["id"])
+            work.mkdir(mode=0o700)
+            source = work / "source"
+            export(job["repo"], job["sha"], source)
+            with (root / (job["id"] + ".log")).open("xb") as log:
+                result = subprocess.run(docker_args(job, source), stdout=log,
+                                        stderr=subprocess.STDOUT, env=ENV, timeout=300,
+                                        preexec_fn=cap(LOG_LIMIT))
+            state = "passed" if result.returncode == 0 else "failed"
+            detail = "exit=" + str(result.returncode)
         except subprocess.TimeoutExpired:
             detail = "timeout"
         except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as exc:
@@ -194,7 +243,9 @@ def run_one(db, root):
         finally:
             # Leave running state intact if Docker cleanup cannot be verified.
             cleanup(job["id"])
-            finish(db, job["id"], state, detail)
+            clear_export(root, job["id"])
+            finish(db, job["id"], state, detail + "; elapsed_ms=" +
+                   str(round((time.monotonic() - started) * 1000)))
         return job["id"]
 
 
@@ -208,6 +259,8 @@ def main():
     add.add_argument("--sha", required=True)
     add.add_argument("--image", required=True)
     sub.add_parser("work-once")
+    drain = sub.add_parser("drain")
+    drain.add_argument("--max-jobs", type=int, default=3, choices=range(1, 11))
     sub.add_parser("status")
     args = parser.parse_args()
     root = args.state_dir.absolute()
@@ -216,6 +269,12 @@ def main():
             print(enqueue(db, args.repo, args.sha, args.image))
         elif args.action == "work-once":
             print(run_one(db, root) or "idle")
+        elif args.action == "drain":
+            for _ in range(args.max_jobs):
+                outcome = run_one(db, root)
+                print(outcome or "idle", flush=True)
+                if outcome is None or outcome.startswith("deferred:"):
+                    break
         else:
             print(json.dumps([dict(row) for row in db.execute("SELECT * FROM jobs ORDER BY rowid")],
                              indent=2))
