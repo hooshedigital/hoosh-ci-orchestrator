@@ -198,6 +198,25 @@ for attempt in $(seq 1 8); do
 done
 curl --silent --fail --proxy "$HTTPS_PROXY" --connect-timeout 3 --max-time 8 https://api.github.com/zen >/dev/null || fail "GitHub proxy egress is unavailable"
 
+# Exercise the exact registration-state setup in both smoke and real startup.
+# cp -a preserves the immutable distribution's read-only modes, including
+# the destination directory. Restore owner write permission on the fresh copy
+# so config.sh can create .runner, credentials and diagnostic files.
+if ! as_runner test -x "$RUNNER_DIR/run.sh"; then
+  as_runner cp -a /opt/runner-dist/. "$RUNNER_DIR/"
+  as_runner chmod -R u+rwX "$RUNNER_DIR"
+fi
+as_runner test -x "$RUNNER_DIR/config.sh" || fail "runner configuration script is missing"
+as_runner mkdir -p "$WORK_DIR"
+as_runner /bin/bash -c '
+  set -e
+  probe="$(mktemp "$1/.registration-write.XXXXXXXX")"
+  rm -f -- "$probe"
+  probe="$(mktemp "$2/.workspace-write.XXXXXXXX")"
+  rm -f -- "$probe"
+' _ "$RUNNER_DIR" "$WORK_DIR" || fail "runner state or workspace is not writable"
+echo "runner_registration_state_writable=PASS"
+
 if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
   set +e
   timeout --signal=TERM --kill-after=5s 90s setpriv --reuid="$RUNNER_UID" --regid="$RUNNER_GID" --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs /bin/bash -c '
@@ -252,11 +271,6 @@ if [[ "$CI_RUNNER_SMOKE" == 1 ]]; then
   as_runner python3 /usr/local/lib/hoosh-ci/dns-smoke.py
   echo "runner_smoke=PASS"
   exit 0
-fi
-
-as_runner mkdir -p "$WORK_DIR"
-if ! as_runner test -x "$RUNNER_DIR/run.sh"; then
-  as_runner cp -a /opt/runner-dist/. "$RUNNER_DIR/"
 fi
 
 if ! as_runner test -f "$RUNNER_DIR/.runner"; then
