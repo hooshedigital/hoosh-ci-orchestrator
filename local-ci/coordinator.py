@@ -23,7 +23,11 @@ DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
 ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1",
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_NO_REPLACE_OBJECTS": "1",
        "GIT_TERMINAL_PROMPT": "0", "LANG": "C.UTF-8"}
-SCRIPT = 'cp -R /source/. /work/; python3 -B -m unittest discover -s tests -p "test_*.py" -v'
+# Require a nonempty suite: unittest's default CLI accepts zero tests as success.
+SCRIPT = ('cp -R /source/. /work/; python3 -B -c '
+          "'import sys,unittest; s=unittest.defaultTestLoader.discover(\"tests\","
+          "\"test_*.py\"); n=s.countTestCases(); print(\"discovered_tests=\",n); "
+          "sys.exit(2 if not n else 0 if unittest.TextTestRunner(verbosity=2).run(s).wasSuccessful() else 1)'")
 
 
 def checked(job_id, sha, image):
