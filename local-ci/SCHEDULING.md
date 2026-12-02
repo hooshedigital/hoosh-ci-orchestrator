@@ -38,3 +38,7 @@ The SQLite history is bounded. Archive evidence through an approved retention pr
 ## Installation and rollback
 
 Systemd units and source are installed only through an owner-approved operation after inspecting the actual host, preserving the previous files and database, verifying exact Git source hashes, and testing the synthetic offline fixture. Rollback restores the prior coordinator source and restarts only the dedicated local CI timer. No application service should be modified by this CI installation.
+
+## Allowlisted test profiles
+
+V0.6 adds two static identifiers: `python-tests` (`tests/`) and `local-ci-tests` (`local-ci/`). The manifest may specify `profile`; if omitted it uses the backward-compatible `python-tests` profile. The scheduler rejects any other profile and never accepts a shell command or path from the manifest. Each receipt records the profile identifier and hash of its fixed command. The existing queue database gains one additive `profile` column with a legacy-safe default; existing records are preserved.

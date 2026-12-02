@@ -26,7 +26,8 @@ class SchedulerTests(unittest.TestCase):
         git("config", "user.email", "fixture@example.invalid")
         git("commit", "--allow-empty", "-m", "fixture")
         self.policy = {"version": 1, "max_jobs": 2,
-                       "jobs": [{"repo": str(repo), "sha": git("rev-parse", "HEAD"), "image": IMAGE}]}
+                       "jobs": [{"repo": str(repo), "sha": git("rev-parse", "HEAD"),
+                                 "image": IMAGE, "profile": "local-ci-tests"}]}
         self.file = self.root / "policy.json"
         self.state = self.root / "state"
         self.db = ci.init(self.state)
@@ -41,7 +42,8 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(sc.load_policy(self.write()), self.policy)
         for invalid in [dict(self.policy, version=True), dict(self.policy, max_jobs=4),
                         dict(self.policy, command="id"), dict(self.policy, jobs=[dict(
-                            self.policy["jobs"][0], image="python:latest")])]:
+                            self.policy["jobs"][0], image="python:latest")]),
+                        dict(self.policy, jobs=[dict(self.policy["jobs"][0], profile="../../etc/passwd")])]:
             with self.assertRaises(ValueError):
                 sc.load_policy(self.write(invalid))
 
