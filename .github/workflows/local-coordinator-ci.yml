@@ -1,4 +1,4 @@
-name: Local coordinator fixture CI
+name: Local coordinator fixture CI # includes two-profile Docker acceptance
 on:
   push:
     branches: [main, "feat/**", "fix/**"]
