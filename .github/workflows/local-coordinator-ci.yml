@@ -73,3 +73,44 @@ jobs:
           if python3 local-ci/coordinator.py --state-dir "$state" receipt --job "$job"; then
             echo "tampered log accepted"; exit 1
           fi
+
+      - name: End-to-end local worker with local-ci-tests profile
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          image="$(docker image ls --digests --format '{{.Repository}}@{{.Digest}}' | awk '/^python@sha256:/ {print $1; exit}')"
+          test -n "$image"
+          root="$(mktemp -d "$RUNNER_TEMP/hoosh-local-ci-profile.XXXXXX")"
+          repo="$root/repo"
+          state="$root/state"
+          mkdir -p "$repo/local-ci"
+          git -C "$repo" init -q
+          git -C "$repo" config user.name Fixture
+          git -C "$repo" config user.email fixture@example.invalid
+          cat > "$repo/local-ci/test_fixture.py" <<'PY'
+          import unittest
+          class TestLocalCIProfile(unittest.TestCase):
+              def test_profile_discovery(self):
+                  self.assertTrue(True)
+          PY
+          git -C "$repo" add local-ci
+          git -C "$repo" commit -qm local-ci-profile-fixture
+          sha="$(git -C "$repo" rev-parse HEAD)"
+          echo 'uncommitted source must not enter this profile' > "$repo/local-ci/test_fixture.py"
+          job="$(python3 local-ci/coordinator.py --state-dir "$state" enqueue --repo "$repo" --sha "$sha" --image "$image" --profile local-ci-tests)"
+          python3 local-ci/coordinator.py --state-dir "$state" work-once
+          cat "$state/$job.log"
+          python3 local-ci/coordinator.py --state-dir "$state" receipt --job "$job"
+          python3 - "$state" "$job" <<'PY'
+          import pathlib, sqlite3, sys
+          state, job = pathlib.Path(sys.argv[1]), sys.argv[2]
+          with sqlite3.connect(state / "queue.sqlite3") as db:
+              row = db.execute("SELECT state,profile FROM jobs WHERE id=?", (job,)).fetchone()
+          assert row == ("passed", "local-ci-tests"), row
+          assert "discovered_tests= 1" in (state / (job + ".log")).read_text()
+          PY
+          test -z "$(docker ps -aq --filter "name=^/hoosh-local-ci-$job$")"
+          printf "\\ntamper" >> "$state/$job.log"
+          if python3 local-ci/coordinator.py --state-dir "$state" receipt --job "$job"; then
+            echo "tampered local-ci profile log accepted"; exit 1
+          fi
