@@ -30,15 +30,28 @@ ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1",
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_NO_REPLACE_OBJECTS": "1",
        "GIT_TERMINAL_PROMPT": "0", "LANG": "C.UTF-8"}
 # Require a nonempty suite: unittest's default CLI accepts zero tests as success.
-SCRIPT = ('cp -R /source/. /work/; python3 -B -c '
-          "'import sys,unittest; s=unittest.defaultTestLoader.discover(\"tests\","
-          "\"test_*.py\"); n=s.countTestCases(); print(\"discovered_tests=\",n); "
-          "sys.exit(2 if not n else 0 if unittest.TextTestRunner(verbosity=2).run(s).wasSuccessful() else 1)'")
+PROFILES = {
+    # Static, reviewed profiles only. Policy data selects an identifier, never shell code.
+    "python-tests": "tests",
+    "local-ci-tests": "local-ci",
+}
 
 
-def checked(job_id, sha, image):
-    if not JOB.fullmatch(job_id) or not SHA.fullmatch(sha) or not IMAGE.fullmatch(image):
-        raise ValueError("invalid job ID, commit SHA, or immutable image reference")
+def script_for(profile):
+    if profile not in PROFILES:
+        raise ValueError("unapproved test profile")
+    suite = PROFILES[profile]
+    python = ("import sys,unittest; s=unittest.defaultTestLoader.discover("
+              + json.dumps(suite) + ', "test_*.py"); n=s.countTestCases(); '
+              + 'print("discovered_tests=",n); '
+              + "sys.exit(2 if not n else 0 if unittest.TextTestRunner(verbosity=2).run(s).wasSuccessful() else 1)")
+    return "cp -R /source/. /work/; python3 -B -c '" + python + "'"
+
+
+def checked(job_id, sha, image, profile="python-tests"):
+    if (not JOB.fullmatch(job_id) or not SHA.fullmatch(sha) or not IMAGE.fullmatch(image)
+            or profile not in PROFILES):
+        raise ValueError("invalid job ID, commit SHA, immutable image, or test profile")
 
 
 def cap(size):
@@ -65,6 +78,9 @@ def init(root):
         image TEXT NOT NULL, state TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
         created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(repo,sha,image))""")
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+    if "profile" not in columns:
+        db.execute("ALTER TABLE jobs ADD COLUMN profile TEXT NOT NULL DEFAULT 'python-tests'")
     db.execute("CREATE INDEX IF NOT EXISTS jobs_state_idx ON jobs(state)")
     db.execute("""CREATE TABLE IF NOT EXISTS evidence (
         job_id TEXT PRIMARY KEY REFERENCES jobs(id), receipt_json TEXT NOT NULL,
@@ -72,29 +88,33 @@ def init(root):
     return db
 
 
-def enqueue(db, repo, sha, image):
+def enqueue(db, repo, sha, image, profile="python-tests"):
     job_id = uuid.uuid4().hex
-    checked(job_id, sha, image)
+    checked(job_id, sha, image, profile)
     repo = str(Path(repo).resolve(strict=True))
     # Read-only fast path: immutable identity already admitted. Queued jobs
     # still revalidate and export the exact commit before actual execution.
-    existing = db.execute("SELECT id FROM jobs WHERE repo=? AND sha=? AND image=?",
+    existing = db.execute("SELECT id,profile FROM jobs WHERE repo=? AND sha=? AND image=?",
                           (repo, sha, image)).fetchone()
     if existing:
+        if existing["profile"] != profile:
+            raise ValueError("existing job identity has a different test profile")
         return existing["id"]
     if command(["git", "-C", repo, "rev-parse", "--verify", sha + "^{commit}"]) != sha:
         raise ValueError("commit not found in approved local checkout")
     db.execute("BEGIN IMMEDIATE")
     try:
-        existing = db.execute("SELECT id FROM jobs WHERE repo=? AND sha=? AND image=?",
+        existing = db.execute("SELECT id,profile FROM jobs WHERE repo=? AND sha=? AND image=?",
                               (repo, sha, image)).fetchone()
         if existing:
+            if existing["profile"] != profile:
+                raise ValueError("existing job identity has a different test profile")
             db.commit()
             return existing["id"]
         if db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] >= MAX_JOBS:
             raise ValueError("state history limit reached; operator archival required")
-        db.execute("INSERT INTO jobs(id,repo,sha,image,state) VALUES(?,?,?,?,'queued')",
-                   (job_id, repo, sha, image))
+        db.execute("INSERT INTO jobs(id,repo,sha,image,state,profile) VALUES(?,?,?,?,'queued',?)",
+                   (job_id, repo, sha, image, profile))
         db.commit()
         return job_id
     except BaseException:
@@ -151,7 +171,8 @@ def log_digest(root, job_id):
 
 def make_evidence(root, job, detail):
     return {"schema": 1, "job_id": job["id"], "commit": job["sha"],
-            "image": job["image"], "profile_sha256": hashlib.sha256(SCRIPT.encode()).hexdigest(),
+            "image": job["image"], "profile": job["profile"],
+            "profile_sha256": hashlib.sha256(script_for(job["profile"]).encode()).hexdigest(),
             "worker_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             "log_sha256": log_digest(root, job["id"]), "detail": detail,
             "passed": True, "production_deployed": False}
@@ -160,7 +181,7 @@ def make_evidence(root, job, detail):
 def verified_receipt(db, root, job_id):
     if not JOB.fullmatch(job_id):
         raise ValueError("invalid job ID")
-    row = db.execute("""SELECT j.state,j.sha,j.image,j.detail,e.receipt_json,e.receipt_sha256
+    row = db.execute("""SELECT j.state,j.sha,j.image,j.profile,j.detail,e.receipt_json,e.receipt_sha256
                          FROM jobs j JOIN evidence e ON e.job_id=j.id WHERE j.id=?""",
                      (job_id,)).fetchone()
     if row is None or row["state"] != "passed":
@@ -170,9 +191,12 @@ def verified_receipt(db, root, job_id):
         raise ValueError("receipt digest mismatch")
     receipt = json.loads(raw)
     expected = {"schema": 1, "job_id": job_id, "commit": row["sha"], "image": row["image"],
-                "detail": row["detail"], "passed": True, "production_deployed": False}
+                "profile": row["profile"], "detail": row["detail"], "passed": True,
+                "production_deployed": False}
     if (any(receipt.get(k) != v for k, v in expected.items())
             or receipt.get("log_sha256") != log_digest(root, job_id)
+            or receipt.get("profile_sha256") != hashlib.sha256(
+                script_for(row["profile"]).encode()).hexdigest()
             or any(not re.fullmatch(r"[a-f0-9]{64}", str(receipt.get(k, "")))
                    for k in ("profile_sha256", "worker_sha256"))):
         raise ValueError("receipt identity or log mismatch")
@@ -236,7 +260,7 @@ def cleanup(job_id):
 
 
 def docker_args(job, source):
-    checked(job["id"], job["sha"], job["image"])
+    checked(job["id"], job["sha"], job["image"], job["profile"])
     if "," in str(source):
         raise ValueError("unsupported mount path")
     return DOCKER + ["run", "--rm", "--name", name_for(job["id"]), "--pull=never",
@@ -248,7 +272,7 @@ def docker_args(job, source):
                      "--tmpfs", "/work:rw,nosuid,nodev,size=256m,uid=1001,gid=1001,mode=0700",
                      "--mount", "type=bind,src=" + str(source) + ",dst=/source,readonly",
                      "--workdir=/work", "--env=HOME=/tmp", "--entrypoint=/bin/sh",
-                     job["image"], "-ec", SCRIPT]
+                     job["image"], "-ec", script_for(job["profile"])]
 
 
 def capacity(root):
@@ -363,6 +387,7 @@ def main():
     add.add_argument("--repo", required=True)
     add.add_argument("--sha", required=True)
     add.add_argument("--image", required=True)
+    add.add_argument("--profile", choices=sorted(PROFILES), default="python-tests")
     sub.add_parser("work-once")
     drain = sub.add_parser("drain")
     drain.add_argument("--max-jobs", type=int, default=3, choices=range(1, 11))
@@ -373,7 +398,7 @@ def main():
     root = args.state_dir.absolute()
     with contextlib.closing(init(root)) as db:
         if args.action == "enqueue":
-            print(enqueue(db, args.repo, args.sha, args.image))
+            print(enqueue(db, args.repo, args.sha, args.image, args.profile))
         elif args.action == "work-once":
             print(run_one(db, root) or "idle")
         elif args.action == "drain":

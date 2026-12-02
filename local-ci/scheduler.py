@@ -35,11 +35,12 @@ def load_policy(path):
             or type(data["jobs"]) is not list or len(data["jobs"]) > MAX_ADMISSIONS):
         raise ValueError("invalid policy schema")
     for item in data["jobs"]:
-        if (type(item) is not dict or set(item) != {"repo", "sha", "image"}
+        if (type(item) is not dict or set(item) not in (
+                    {"repo", "sha", "image"}, {"repo", "sha", "image", "profile"})
                 or any(type(value) is not str for value in item.values())
                 or not Path(item["repo"]).is_absolute()):
             raise ValueError("invalid admission")
-        ci.checked("a" * 32, item["sha"], item["image"])
+        ci.checked("a" * 32, item["sha"], item["image"], item.get("profile", "python-tests"))
     return data
 
 
@@ -70,7 +71,8 @@ def tick(db, root, policy):
     report = {"admissions": [], "outcomes": []}
     for item in policy["jobs"]:
         try:
-            job = ci.enqueue(db, item["repo"], item["sha"], item["image"])
+            job = ci.enqueue(db, item["repo"], item["sha"], item["image"],
+                             item.get("profile", "python-tests"))
             report["admissions"].append({"id": job, "accepted": True})
         except (OSError, ValueError, ci.subprocess.SubprocessError) as exc:
             # One stale checkout must not block other already-approved jobs.

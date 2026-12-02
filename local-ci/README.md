@@ -41,3 +41,7 @@ The scheduler manifest is deliberately owner-managed. Do not give PARSA, a publi
 ## Limits
 
 This is CI, not CD. It does not fetch remote GitHub commits, build arbitrary project dependency images, sign attestations, publish artifacts, promote releases, deploy applications, or perform automatic Production rollback. Those capabilities require separate designs, permissions, tests, and owner-approved rollout.
+
+## Allowlisted test profiles (V0.6 candidate)
+
+The manifest may optionally select a static profile identifier; it cannot supply shell code, test paths or arbitrary arguments. `python-tests` discovers `tests/test_*.py`; `local-ci-tests` discovers `local-ci/test_*.py`, matching this repository's actual layout. The selected profile identifier and its fixed script hash are included in each receipt. Existing V0.5 database rows migrate additively to `python-tests`; an existing repo/commit/image identity cannot silently change profile. Unknown profiles fail closed. No live project is admitted by changing the profile registry alone; the operator still controls the exact-commit manifest.

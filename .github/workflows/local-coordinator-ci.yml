@@ -1,7 +1,7 @@
 name: Local coordinator fixture CI
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**", "fix/**"]
     paths:
       - "local-ci/**"
       - ".github/workflows/local-coordinator-ci.yml"
