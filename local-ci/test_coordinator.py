@@ -49,8 +49,8 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT state FROM jobs").fetchone()[0], "passed")
 
     def test_static_profiles_are_allowlisted_and_bound_to_receipt(self):
-        self.assertIn("discover(local-ci", ci.script_for("local-ci-tests"))
-        self.assertIn("discover(tests", ci.script_for("python-tests"))
+        self.assertIn('discover("local-ci"', ci.script_for("local-ci-tests"))
+        self.assertIn('discover("tests"', ci.script_for("python-tests"))
         with self.assertRaises(ValueError):
             ci.script_for("../../etc/passwd")
         ident = ci.enqueue(self.db, self.repo, self.sha, IMAGE, "local-ci-tests")
@@ -100,7 +100,7 @@ class CoordinatorTests(unittest.TestCase):
     def test_empty_suite_fails_closed(self):
         # Exercise the fixed payload with local Python (no Docker dependency).
         (self.root / "tests").mkdir()
-        command = ci.SCRIPT.split("; ", 1)[1]
+        command = ci.script_for("python-tests").split("; ", 1)[1]
         result = subprocess.run(["/bin/sh", "-ec", command], cwd=self.root,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.assertEqual(result.returncode, 2, result.stdout)
