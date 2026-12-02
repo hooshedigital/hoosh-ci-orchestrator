@@ -1,6 +1,7 @@
 name: Local coordinator fixture CI
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "local-ci/**"
       - ".github/workflows/local-coordinator-ci.yml"
@@ -54,6 +55,7 @@ jobs:
           python3 local-ci/coordinator.py --state-dir "$state" work-once
           python3 local-ci/coordinator.py --state-dir "$state" status
           cat "$state/$job.log"
+          python3 local-ci/coordinator.py --state-dir "$state" receipt --job "$job"
           python3 - "$state" "$job" <<'PY'
           import pathlib, sqlite3, sys
           state, job = pathlib.Path(sys.argv[1]), sys.argv[2]
@@ -62,3 +64,7 @@ jobs:
           assert "discovered_tests= 1" in (state / (job + ".log")).read_text()
           PY
           test -z "$(docker ps -aq --filter "name=^/hoosh-local-ci-$job$")"
+          printf "\\ntamper" >> "$state/$job.log"
+          if python3 local-ci/coordinator.py --state-dir "$state" receipt --job "$job"; then
+            echo "tampered log accepted"; exit 1
+          fi
