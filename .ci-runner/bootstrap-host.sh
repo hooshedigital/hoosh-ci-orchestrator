@@ -91,6 +91,12 @@ if printf '%s\n' "$RUNNER_INVENTORY" | awk -F '\t' -v name="$RUNNER_NAME" '$2 ==
   fail "runner name or hoosh-ci label already exists in GitHub; refusing duplicate registration"
 fi
 
+# Never follow a pre-existing symlink at the privileged installation target.
+[[ ! -L "$SANDBOX_ROOT" && ! -L "$DEST" ]] || fail "sandbox or runner path is a symlink"
+if [[ -e "$DEST" ]]; then
+  [[ -d "$DEST" && "$(stat -c '%u' "$DEST")" == 0 ]] || fail "existing runner path is not a root-owned directory"
+  [[ -z "$(find "$DEST" -type l -print -quit)" ]] || fail "existing runner directory contains symlinks; manual reconciliation required"
+fi
 if [[ -d "$SANDBOX_ROOT" ]]; then
   [[ "$(stat -c '%U' "$SANDBOX_ROOT")" == "ubuntu" ]] || fail "sandbox root is not owned by ubuntu; refusing to change shared sandbox ownership"
 else
@@ -123,7 +129,9 @@ fi
 
 # From this point, any failure restores the backup or removes only the new sandbox directory.
 DEST_MUTATED=1
-cp -a "${SOURCE_DIR}/." "$DEST/"
+# Copy only tracked files from the exact reviewed commit, never untracked,
+# ignored or locally modified files from the source checkout.
+git -C "$SOURCE_DIR/.." archive "$SOURCE_SHA" .ci-runner | tar -xf - --strip-components=1 -C "$DEST"
 chmod 0755 "$DEST/entrypoint.sh" "$DEST/bootstrap-host.sh" "$DEST/dns-smoke.py"
 chown root:root "$DEST/resolv.conf"
 chmod 0444 "$DEST/resolv.conf"
