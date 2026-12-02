@@ -41,11 +41,11 @@ def script_for(profile):
     if profile not in PROFILES:
         raise ValueError("unapproved test profile")
     suite = PROFILES[profile]
-    return ("cp -R /source/. /work/; python3 -B -c "
-            "'import sys,unittest; s=unittest.defaultTestLoader.discover(" +
-            repr(suite) + ",\\\"test_*.py\\\"); n=s.countTestCases(); "
-            "print(\\\"discovered_tests=\\\",n); "
-            "sys.exit(2 if not n else 0 if unittest.TextTestRunner(verbosity=2).run(s).wasSuccessful() else 1)'")
+    python = ("import sys,unittest; s=unittest.defaultTestLoader.discover("
+              + json.dumps(suite) + ', "test_*.py"); n=s.countTestCases(); '
+              + 'print("discovered_tests=",n); '
+              + "sys.exit(2 if not n else 0 if unittest.TextTestRunner(verbosity=2).run(s).wasSuccessful() else 1)")
+    return "cp -R /source/. /work/; python3 -B -c '" + python + "'"
 
 
 def checked(job_id, sha, image, profile="python-tests"):
@@ -181,7 +181,7 @@ def make_evidence(root, job, detail):
 def verified_receipt(db, root, job_id):
     if not JOB.fullmatch(job_id):
         raise ValueError("invalid job ID")
-    row = db.execute("""SELECT j.state,j.sha,j.image,j.detail,e.receipt_json,e.receipt_sha256
+    row = db.execute("""SELECT j.state,j.sha,j.image,j.profile,j.detail,e.receipt_json,e.receipt_sha256
                          FROM jobs j JOIN evidence e ON e.job_id=j.id WHERE j.id=?""",
                      (job_id,)).fetchone()
     if row is None or row["state"] != "passed":
