@@ -1,5 +1,10 @@
 name: Local coordinator fixture CI
 on:
+  push:
+    branches: [main]
+    paths:
+      - "local-ci/**"
+      - ".github/workflows/local-coordinator-ci.yml"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
