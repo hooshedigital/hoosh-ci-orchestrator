@@ -11,6 +11,7 @@ import resource
 import shutil
 import time
 import sqlite3
+import stat
 import subprocess
 import tarfile
 import uuid
@@ -207,7 +208,37 @@ def clear_export(root, job_id):
         shutil.rmtree(path)
 
 
+@contextlib.contextmanager
+def shared_admission():
+    """Opt-in host-wide mutex, created by the operator, never by a job."""
+    setting = os.environ.get("HOOSH_CI_SHARED_LOCK")
+    if not setting:
+        yield True
+        return
+    fd = os.open(setting, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise RuntimeError("untrusted shared admission lock")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+    finally:
+        os.close(fd)
+
+
 def run_one(db, root):
+    # Hold the shared lock through cleanup as well as execution. No busy retry.
+    with shared_admission() as admitted:
+        if not admitted:
+            return "deferred:shared-worker"
+        return _run_one(db, root)
+
+
+def _run_one(db, root):
     # A worker must own the lock before reconciling interrupted jobs or claiming work.
     with (root / "worker.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

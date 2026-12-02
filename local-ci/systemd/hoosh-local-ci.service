@@ -9,6 +9,7 @@ Type=oneshot
 User=root
 Group=root
 UMask=0077
+Environment=HOOSH_CI_SHARED_LOCK=/run/hoosh-ci-coordination/execution.lock
 ExecStart=/usr/bin/python3 /opt/hoosh-local-ci/scheduler.py --state-dir /var/lib/hoosh-local-ci --policy /etc/hoosh-local-ci/policy.json
 TimeoutStartSec=1200
 Nice=10

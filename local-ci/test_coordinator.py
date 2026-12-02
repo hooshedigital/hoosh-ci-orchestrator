@@ -1,4 +1,6 @@
 import io
+import fcntl
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -88,6 +90,32 @@ class CoordinatorTests(unittest.TestCase):
         result = subprocess.run(["/bin/sh", "-ec", command], cwd=self.root,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_shared_admission_defers_queued_job(self):
+        lock = self.root / "shared.lock"
+        lock.touch(mode=0o600)
+        ident = ci.enqueue(self.db, self.repo, self.sha, IMAGE)
+        # Simulate the root-owned file on unprivileged hosted CI fixtures.
+        real_fstat = os.fstat
+        from types import SimpleNamespace
+        def root_fstat(fd):
+            info = real_fstat(fd)
+            return SimpleNamespace(st_mode=info.st_mode, st_uid=0)
+        with lock.open("r") as holder, patch.dict(os.environ, {"HOOSH_CI_SHARED_LOCK": str(lock)}):
+            fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with patch.object(ci.os, "fstat", side_effect=root_fstat):
+                self.assertEqual(ci.run_one(self.db, self.state), "deferred:shared-worker")
+        self.assertEqual(self.db.execute("SELECT state FROM jobs WHERE id=?", (ident,)).fetchone()[0], "queued")
+
+    def test_shared_admission_missing_or_symlink_fails_closed(self):
+        lock = self.root / "shared.lock"
+        for path in [lock, self.root / "symlink"]:
+            if path.name == "symlink":
+                lock.touch()
+                path.symlink_to(lock)
+            with patch.dict(os.environ, {"HOOSH_CI_SHARED_LOCK": str(path)}):
+                with self.assertRaises(OSError):
+                    ci.run_one(self.db, self.state)
 
     def test_capacity_defers_without_claiming(self):
         ident = ci.enqueue(self.db, self.repo, self.sha, IMAGE)
