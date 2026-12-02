@@ -61,3 +61,14 @@ class ReadinessTests(unittest.TestCase):
         self.blocked("REVIEW_MISSING_INVALID_OR_EXPIRED",review=dataclasses.replace(self.a,expires_at=self.now+3601))
     def test_truthy_not_boolean(self):
         self.blocked("RESTORE_NOT_VERIFIED",preflight=dataclasses.replace(self.p,restore_verified=1))
+
+    def test_invalid_identity_and_matching_invalid_preflight(self):
+        for invalid in (None, {}, "bad"):
+            with self.subTest(invalid=invalid):
+                result=assess(invalid, evidence=None, review=None,
+                    preflight=dataclasses.replace(self.p,release=invalid),now=self.now)
+                self.assertEqual(result["readiness"],"BLOCKED")
+                self.assertIn("INVALID_RELEASE_IDENTITY",result["reasons"])
+                self.assertFalse(result["execution_authorized"])
+    def test_invalid_clock(self):
+        self.blocked("PREFLIGHT_MISSING_INVALID_OR_STALE",now="bad")

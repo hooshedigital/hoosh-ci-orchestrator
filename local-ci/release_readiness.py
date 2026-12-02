@@ -67,7 +67,8 @@ def assess(release, *, evidence=None, review=None, preflight=None, now):
     prerequisite. Never accept caller-supplied booleans as proof of that trust.
     """
     reasons = []
-    if not valid_identity(release):
+    identity_ok = valid_identity(release)
+    if not identity_ok:
         reasons.append("INVALID_RELEASE_IDENTITY")
     if (not isinstance(evidence,Evidence) or evidence.release != release
             or evidence.passed is not True
@@ -83,7 +84,7 @@ def assess(release, *, evidence=None, review=None, preflight=None, now):
             or not review.observed_at <= now < review.expires_at
             or review.expires_at-review.observed_at > MAX_APPROVAL_AGE):
         reasons.append("REVIEW_MISSING_INVALID_OR_EXPIRED")
-    if not isinstance(preflight,Preflight) or preflight.release != release or not fresh(now,preflight.observed_at,MAX_PREFLIGHT_AGE):
+    if not identity_ok or not isinstance(preflight,Preflight) or preflight.release != release or not fresh(now,preflight.observed_at,MAX_PREFLIGHT_AGE):
         reasons.append("PREFLIGHT_MISSING_INVALID_OR_STALE")
     else:
         if preflight.live_baseline != release.baseline:
