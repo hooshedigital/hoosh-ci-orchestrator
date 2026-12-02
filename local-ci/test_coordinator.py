@@ -1,0 +1,96 @@
+import io
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+import coordinator as ci
+
+IMAGE = "example.invalid/python@sha256:" + "a" * 64
+
+
+class CoordinatorTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(self.repo), *args],
+                                           stderr=subprocess.DEVNULL, text=True).strip()
+        git("init")
+        git("config", "user.email", "fixture@example.invalid")
+        git("config", "user.name", "Fixture")
+        (self.repo / "tracked.txt").write_text("approved")
+        git("add", "tracked.txt")
+        git("commit", "-m", "fixture")
+        self.sha = git("rev-parse", "HEAD")
+        (self.repo / "tracked.txt").write_text("modified")
+        (self.repo / "untracked.txt").write_text("not approved")
+        self.state = self.root / "state"
+        self.db = ci.init(self.state)
+        self.addCleanup(self.db.close)
+
+    def test_exact_commit_export_excludes_worktree_changes(self):
+        ci.export(str(self.repo), self.sha, self.root / "source")
+        self.assertEqual((self.root / "source/tracked.txt").read_text(), "approved")
+        self.assertFalse((self.root / "source/untracked.txt").exists())
+
+    def test_duplicate_jobs_and_persistent_claim(self):
+        ident = ci.enqueue(self.db, self.repo, self.sha, IMAGE)
+        self.assertEqual(ci.enqueue(self.db, self.repo, self.sha, IMAGE), ident)
+        self.assertEqual(ci.claim(self.db)["id"], ident)
+        self.assertIsNone(ci.claim(self.db))
+        ci.finish(self.db, ident, "passed", "exit=0")
+        self.assertEqual(self.db.execute("SELECT state FROM jobs").fetchone()[0], "passed")
+
+    def test_reject_mutable_image_and_invalid_sha(self):
+        for sha, image in [(self.sha, "python:latest"), ("main", IMAGE)]:
+            with self.assertRaises(ValueError):
+                ci.enqueue(self.db, self.repo, sha, image)
+
+    def test_reject_tar_traversal_and_symlinks(self):
+        for index, name in enumerate(["../escape", "/absolute", "link"]):
+            archive = self.root / ("bad" + str(index))
+            with tarfile.open(archive, "w") as tar:
+                info = tarfile.TarInfo(name)
+                if name == "link":
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = "/etc/passwd"
+                    tar.addfile(info)
+                else:
+                    info.size = 1
+                    tar.addfile(info, io.BytesIO(b"x"))
+            with self.assertRaises(ValueError):
+                ci.extract(archive, self.root / ("out" + str(index)))
+
+    def test_docker_boundary(self):
+        ci.enqueue(self.db, self.repo, self.sha, IMAGE)
+        args = ci.docker_args(ci.claim(self.db), self.root / "source")
+        for flag in ["--network=none", "--read-only", "--user=1001:1001",
+                     "--cap-drop=ALL", "--pull=never", "--memory=512m"]:
+            self.assertIn(flag, args)
+        self.assertNotIn("--privileged", args)
+        self.assertNotIn("--env-file", args)
+        self.assertFalse(any("dst=/var/run/docker.sock" in x for x in args))
+
+    def test_cleanup_failure_prevents_new_claim(self):
+        ci.enqueue(self.db, self.repo, self.sha, IMAGE)
+        ci.claim(self.db)
+        with patch.object(ci, "cleanup", side_effect=RuntimeError("unavailable")):
+            with self.assertRaises(RuntimeError):
+                ci.run_one(self.db, self.state)
+        self.assertEqual(self.db.execute("SELECT state FROM jobs").fetchone()[0], "running")
+
+    def test_interrupted_reconciliation_does_not_retry(self):
+        ci.enqueue(self.db, self.repo, self.sha, IMAGE)
+        ci.claim(self.db)
+        with patch.object(ci, "cleanup"):
+            self.assertIsNone(ci.run_one(self.db, self.state))
+        self.assertEqual(self.db.execute("SELECT state FROM jobs").fetchone()[0], "interrupted")
+
+
+if __name__ == "__main__":
+    unittest.main()
