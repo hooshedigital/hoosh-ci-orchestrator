@@ -19,7 +19,7 @@ The manifest must be a regular file, owned by the worker, mode 0600, and no larg
 
 The dedicated host runs hoosh-local-ci.timer and hoosh-local-ci.service. The timer is configured with OnBootSec=3min, OnUnitInactiveSec=2min, and a randomized delay of up to 15 seconds. The service is a bounded one-shot tick; it does not stay resident. The service uses a private state directory and publishes an atomic status summary without source paths or raw logs.
 
-A successful idle tick means the scheduler ran and found no admitted work. It does not mean that all GitHub repositories or all private projects were tested. The live manifest was intentionally empty during V0.5 installation and acceptance.
+A successful idle tick means the scheduler ran and found no admitted work. It does not mean that all GitHub repositories or all private projects were tested. The manifest was intentionally empty during the last recorded host verification. V0.6 profile support is merged in GitHub, but host rollout and a non-empty approved manifest remain pending.
 
 ## Shared Native CI admission
 
