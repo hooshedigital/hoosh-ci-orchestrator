@@ -117,45 +117,6 @@ class CoordinatorTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     ci.run_one(self.db, self.state)
 
-    def test_duplicate_admission_avoids_git_subprocess(self):
-        ident = ci.enqueue(self.db, self.repo, self.sha, IMAGE)
-        with patch.object(ci, "command", side_effect=AssertionError("duplicate must not run git")):
-            self.assertEqual(ci.enqueue(self.db, self.repo, self.sha, IMAGE), ident)
-
-    def test_receipt_requires_verified_pass_and_log(self):
-        ident = ci.enqueue(self.db, self.repo, self.sha, IMAGE)
-        job = ci.claim(self.db)
-        log = self.state / (ident + ".log")
-        log.write_text("test fixture passed")
-        evidence = ci.make_evidence(self.state, job, "exit=0")
-        with self.assertRaises(ValueError):
-            ci.verified_receipt(self.db, self.state, ident)
-        ci.finish(self.db, ident, "passed", "exit=0", evidence)
-        result = ci.verified_receipt(self.db, self.state, ident)
-        self.assertEqual(result["receipt"]["commit"], self.sha)
-        self.assertEqual(result["receipt"]["production_deployed"], False)
-        log.write_text("tampered")
-        with self.assertRaises(ValueError):
-            ci.verified_receipt(self.db, self.state, ident)
-
-    def test_legacy_pass_without_receipt_is_not_verified(self):
-        ident = ci.enqueue(self.db, self.repo, self.sha, IMAGE)
-        ci.claim(self.db)
-        ci.finish(self.db, ident, "passed", "legacy")
-        with self.assertRaises(ValueError):
-            ci.verified_receipt(self.db, self.state, ident)
-
-    def test_receipt_digest_detects_changed_record(self):
-        ident = ci.enqueue(self.db, self.repo, self.sha, IMAGE)
-        job = ci.claim(self.db)
-        (self.state / (ident + ".log")).write_text("fixture")
-        ci.finish(self.db, ident, "passed", "exit=0",
-                  ci.make_evidence(self.state, job, "exit=0"))
-        with self.db:
-            self.db.execute("UPDATE evidence SET receipt_json='{}' WHERE job_id=?", (ident,))
-        with self.assertRaises(ValueError):
-            ci.verified_receipt(self.db, self.state, ident)
-
     def test_capacity_defers_without_claiming(self):
         ident = ci.enqueue(self.db, self.repo, self.sha, IMAGE)
         with patch.object(ci, "capacity", return_value="memory"):

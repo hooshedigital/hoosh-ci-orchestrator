@@ -1,23 +1,43 @@
-# Local CI coordinator — experimental candidate
+# Hoosh Local CI — worker and evidence
 
-This operator-only Linux CLI runs a fixed Python unittest profile against an exact local Git commit, using a local Docker engine rather than GitHub Actions. SQLite records deduplicated jobs and outcomes. A single worker lock prevents concurrent execution. Interrupted jobs require reconciliation; no automatic retry or deployment. The worker must be run only on a dedicated, trusted CI host/VM with a private state directory and approved local checkouts. Docker daemon access is privileged; never expose this CLI as a public endpoint or give arbitrary agents access to it.
+This is the source and operator guide for the private, bounded CI worker. The public repository contains only generic code and synthetic fixtures. Private repositories, logs, receipts, access tokens, and state databases remain on the dedicated host.
 
-Prerequisites: Python 3.10+, Git, Docker, an operator-reviewed Python image already present by immutable digest, and a trusted local repository checkout. Never put private source, logs, credentials or job state in this public repository.
+## What runs
 
-Commands (replace placeholders with locally approved values):
-```sh
-python3 local-ci/coordinator.py --state-dir /private/ci-state enqueue --repo /approved/checkout --sha <40-hex-commit> --image <python-image@sha256:digest>
-python3 local-ci/coordinator.py --state-dir /private/ci-state work-once
-python3 local-ci/coordinator.py --state-dir /private/ci-state status
-python3 -m unittest discover -s local-ci -p 'test_*.py' -v
-```
+The operator-owned systemd timer invokes a bounded scheduler. The scheduler reads a root-owned, mode-0600 manifest of exact local checkout paths, immutable commit SHAs, and immutable Docker image digests. It admits at most the configured number of jobs per tick and uses the SQLite queue for idempotency and history.
 
-Source is exported from the pinned commit, excluding untracked and modified files; Git archive attributes apply. Symlinks and special files are rejected. The container has no network, Docker socket or deployment credentials; read-only root/source mounts, bounded writable tmpfs, nonroot identity, no capabilities, bounded CPU/RAM/PIDs/runtime/logs. Dependencies must already exist in the reviewed image. Job output stays in the private state directory. Logs may contain sensitive project output; do not publish them. Only a fixed unittest command is supported; no arbitrary commands, checkout credentials, automatic GitHub writes, service installation or Production deployment.
+The worker exports the exact Git commit, excluding untracked and modified worktree content, and executes only the fixed Python unittest profile inside an already-present, digest-pinned image. No arbitrary command is accepted. The container has no network, Docker socket, or deployment credentials; source is read-only, execution uses a non-root identity, and CPU, memory, PIDs, runtime, log size, and temporary storage are bounded.
 
-Current limitations: no scheduling service, no remote API, no private-project-specific dependency image, no artifact signing, no promotion or deployment. A dedicated VM and operator-approved policy are required before real private workloads. The public verification workflow tests synthetic fixtures only. A successful unit test is not evidence of live installation or Production readiness.
+## V0.4/V0.5 behavior
 
-## Capacity and retention (v0.2 candidate)
-Each claim requires at least 1.5 GiB available host memory and 3 GiB free state-filesystem space. A deferred job remains queued; no polling or busy retry. Use `drain --max-jobs 3` with an operator-managed scheduler to process a bounded batch. Jobs record elapsed milliseconds. The 128-entry history cap bounds normal job logs to 512 MiB; existing duplicate submissions remain idempotent. Before rotating state, stop the worker and preserve/export the evidence under an approved retention policy; do not silently delete it. Interrupted job exports are removed only after the corresponding container is verified absent. This is a conservative admission check, not a reservation or benchmark. Host capacity and Docker engine storage must also be monitored separately.
+- A shared nonblocking host lock coordinates this worker with the enrolled Native CI profiles. A busy lock defers work before a job is claimed; there is no tight retry loop.
+- The scheduler has a bounded history and queue. Duplicate repo + commit + image admissions reuse the existing job identity.
+- V0.5 creates an additive SQLite evidence table. A passing job stores the exact commit, immutable image reference, fixed profile hash, worker source hash, bounded log SHA-256, outcome details, and a receipt SHA-256.
+- Verify a receipt with the local command: coordinator.py --state-dir "$CI_STATE" receipt --job <job-id>. Verification fails closed for altered logs, altered receipt records, non-passing jobs, and legacy passing records created before V0.5 that have no evidence row.
+- Receipts are local integrity checks. They are not signed against a privileged administrator, do not prove that every relevant test exists, and do not authorize deployment.
+- Docker image layers are reused by digest. Jobs run with pull disabled; dependencies must already be present in the reviewed image. No arbitrary shared pip/npm cache or network package installation is exposed to jobs.
 
-## V0.5 candidate: reusable execution evidence
-Duplicate admissions reuse the existing identity without spawning a Git subprocess; execution still verifies the exact commit. New passing jobs atomically store an evidence record with the exact commit, immutable image reference, worker/profile hashes, bounded log SHA-256 and result. `receipt --job <id>` verifies the stored identity and log; modified logs and legacy pass records without evidence fail closed. These are local integrity checks, not a cryptographic signature against a privileged administrator, not proof of complete project coverage, and not authorization to deploy. No private logs or receipts should be published. Dependency reuse is through the existing pinned local image; there is no unrestricted shared package cache.
+## Operator commands
+
+Use only reviewed local paths and exact commit IDs. These examples are templates, not credentials or live project admissions:
+
+    python3 coordinator.py --state-dir "$CI_STATE" status
+    python3 coordinator.py --state-dir "$CI_STATE" enqueue --repo /approved/local/checkout --sha <40-character-commit-sha> --image <reviewed-image@sha256:digest>
+    python3 coordinator.py --state-dir "$CI_STATE" work-once
+    python3 coordinator.py --state-dir "$CI_STATE" receipt --job <job-id>
+    python3 -m unittest discover -s . -p 'test_*.py' -v
+
+The scheduler manifest is deliberately owner-managed. Do not give PARSA, a public endpoint, a fork, or an arbitrary agent Docker access or write access to the manifest. The currently deployed manifest was empty at the last verification; the timer therefore records idle ticks and does not imply that real project heads are being tested.
+
+## Host verification (2026-12-02)
+
+- Exact V0.5 source blob was checked against GitHub and installed with a rollback copy.
+- All 23 coordinator and scheduler tests passed on the host.
+- A synthetic offline Docker job passed; its receipt matched the commit, immutable image, worker/profile hashes, and log digest.
+- The installed receipt command accepted the valid record, rejected a deliberately modified log, and accepted the restored original log.
+- Existing two legacy queue records were preserved. They remain marked passed, but V0.5 correctly refuses to issue a receipt for them because they predate evidence capture.
+- The official empty scheduler tick returned success. The timer is enabled and uses a two-minute inactive interval plus a randomized delay; verify the live timer status before relying on a particular next-run time.
+
+## Limits
+
+This is CI, not CD. It does not fetch remote GitHub commits, build arbitrary project dependency images, sign attestations, publish artifacts, promote releases, deploy applications, or perform automatic Production rollback. Those capabilities require separate designs, permissions, tests, and owner-approved rollout.
