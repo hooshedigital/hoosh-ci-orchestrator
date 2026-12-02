@@ -76,6 +76,19 @@ class CoordinatorTests(unittest.TestCase):
         self.assertNotIn("--env-file", args)
         self.assertFalse(any("dst=/var/run/docker.sock" in x for x in args))
 
+    def test_empty_suite_fails_closed(self):
+        # Exercise the fixed payload with local Python (no Docker dependency).
+        (self.root / "tests").mkdir()
+        command = ci.SCRIPT.split("; ", 1)[1]
+        result = subprocess.run(["/bin/sh", "-ec", command], cwd=self.root,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        (self.root / "tests/test_fixture.py").write_text(
+            "import unittest\nclass Test(unittest.TestCase):\n def test_ok(self): self.assertTrue(True)\n")
+        result = subprocess.run(["/bin/sh", "-ec", command], cwd=self.root,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
     def test_cleanup_failure_prevents_new_claim(self):
         ci.enqueue(self.db, self.repo, self.sha, IMAGE)
         ci.claim(self.db)
