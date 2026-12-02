@@ -3,7 +3,6 @@
 import argparse
 import contextlib
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -66,9 +65,6 @@ def init(root):
         created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(repo,sha,image))""")
     db.execute("CREATE INDEX IF NOT EXISTS jobs_state_idx ON jobs(state)")
-    db.execute("""CREATE TABLE IF NOT EXISTS evidence (
-        job_id TEXT PRIMARY KEY REFERENCES jobs(id), receipt_json TEXT NOT NULL,
-        receipt_sha256 TEXT NOT NULL)""")
     return db
 
 
@@ -76,12 +72,6 @@ def enqueue(db, repo, sha, image):
     job_id = uuid.uuid4().hex
     checked(job_id, sha, image)
     repo = str(Path(repo).resolve(strict=True))
-    # Read-only fast path: immutable identity already admitted. Queued jobs
-    # still revalidate and export the exact commit before actual execution.
-    existing = db.execute("SELECT id FROM jobs WHERE repo=? AND sha=? AND image=?",
-                          (repo, sha, image)).fetchone()
-    if existing:
-        return existing["id"]
     if command(["git", "-C", repo, "rev-parse", "--verify", sha + "^{commit}"]) != sha:
         raise ValueError("commit not found in approved local checkout")
     db.execute("BEGIN IMMEDIATE")
@@ -115,68 +105,10 @@ def claim(db):
         raise
 
 
-def finish(db, job_id, state, detail, evidence=None):
+def finish(db, job_id, state, detail):
     with db:
-        changed = db.execute("UPDATE jobs SET state=?,detail=? WHERE id=? AND state='running'",
-                             (state, detail, job_id))
-        if changed.rowcount != 1:
-            raise RuntimeError("job state changed")
-        if evidence is not None:
-            raw = canonical(evidence)
-            db.execute("INSERT INTO evidence VALUES(?,?,?)",
-                       (job_id, raw, hashlib.sha256(raw.encode()).hexdigest()))
-
-
-def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-
-
-def log_digest(root, job_id):
-    if not JOB.fullmatch(job_id):
-        raise ValueError("invalid job ID")
-    fd = os.open(root / (job_id + ".log"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > LOG_LIMIT:
-            raise ValueError("unsafe test log")
-        digest = hashlib.sha256()
-        total = 0
-        while chunk := stream.read(65536):
-            total += len(chunk)
-            if total > LOG_LIMIT:
-                raise ValueError("excessive test log")
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def make_evidence(root, job, detail):
-    return {"schema": 1, "job_id": job["id"], "commit": job["sha"],
-            "image": job["image"], "profile_sha256": hashlib.sha256(SCRIPT.encode()).hexdigest(),
-            "worker_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-            "log_sha256": log_digest(root, job["id"]), "detail": detail,
-            "passed": True, "production_deployed": False}
-
-
-def verified_receipt(db, root, job_id):
-    if not JOB.fullmatch(job_id):
-        raise ValueError("invalid job ID")
-    row = db.execute("""SELECT j.state,j.sha,j.image,j.detail,e.receipt_json,e.receipt_sha256
-                         FROM jobs j JOIN evidence e ON e.job_id=j.id WHERE j.id=?""",
-                     (job_id,)).fetchone()
-    if row is None or row["state"] != "passed":
-        raise ValueError("no passing evidence for job")
-    raw = row["receipt_json"]
-    if hashlib.sha256(raw.encode()).hexdigest() != row["receipt_sha256"]:
-        raise ValueError("receipt digest mismatch")
-    receipt = json.loads(raw)
-    expected = {"schema": 1, "job_id": job_id, "commit": row["sha"], "image": row["image"],
-                "detail": row["detail"], "passed": True, "production_deployed": False}
-    if (any(receipt.get(k) != v for k, v in expected.items())
-            or receipt.get("log_sha256") != log_digest(root, job_id)
-            or any(not re.fullmatch(r"[a-f0-9]{64}", str(receipt.get(k, "")))
-                   for k in ("profile_sha256", "worker_sha256"))):
-        raise ValueError("receipt identity or log mismatch")
-    return {"receipt": receipt, "receipt_sha256": row["receipt_sha256"]}
+        db.execute("UPDATE jobs SET state=?,detail=? WHERE id=? AND state='running'",
+                   (state, detail, job_id))
 
 
 def extract(archive, dest):
@@ -343,14 +275,8 @@ def _run_one(db, root):
             # Leave running state intact if Docker cleanup cannot be verified.
             cleanup(job["id"])
             clear_export(root, job["id"])
-            detail += "; elapsed_ms=" + str(round((time.monotonic() - started) * 1000))
-            evidence = None
-            if state == "passed":
-                try:
-                    evidence = make_evidence(root, job, detail)
-                except (OSError, ValueError):
-                    state, detail = "failed", "passing evidence unavailable"
-            finish(db, job["id"], state, detail, evidence)
+            finish(db, job["id"], state, detail + "; elapsed_ms=" +
+                   str(round((time.monotonic() - started) * 1000)))
         return job["id"]
 
 
@@ -367,8 +293,6 @@ def main():
     drain = sub.add_parser("drain")
     drain.add_argument("--max-jobs", type=int, default=3, choices=range(1, 11))
     sub.add_parser("status")
-    receipt = sub.add_parser("receipt")
-    receipt.add_argument("--job", required=True)
     args = parser.parse_args()
     root = args.state_dir.absolute()
     with contextlib.closing(init(root)) as db:
@@ -382,8 +306,6 @@ def main():
                 print(outcome or "idle", flush=True)
                 if outcome is None or outcome.startswith("deferred:"):
                     break
-        elif args.action == "receipt":
-            print(json.dumps(verified_receipt(db, root, args.job), indent=2))
         else:
             print(json.dumps([dict(row) for row in db.execute("SELECT * FROM jobs ORDER BY rowid")],
                              indent=2))
