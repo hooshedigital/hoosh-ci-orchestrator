@@ -8,10 +8,12 @@ The JSON shape is:
 
     {"version":1,"max_jobs":1,"jobs":[]}
 
-Each admission contains exactly:
-- repo: absolute path to an approved local checkout;
-- sha: 40 lowercase hexadecimal characters identifying the exact commit;
-- image: immutable repository@sha256:digest already present on the host.
+Each admission requires three fields:
+- `repo`: absolute path to an approved local checkout;
+- `sha`: 40 lowercase hexadecimal characters identifying the exact commit;
+- `image`: immutable repository@sha256:digest already present on the host.
+
+The only optional field in the V0.6 source schema is `profile`. If omitted, it defaults to `python-tests`; `local-ci-tests` is also allowed. Other fields are rejected. This describes the source schema, not the version installed on any host.
 
 The manifest must be a regular file, owned by the worker, mode 0600, and no larger than the configured limit. Use an empty list until a project, its test profile, and its dependency image have been reviewed. Updating the manifest is a privileged operator action; do not make it writable by PARSA or any job.
 
