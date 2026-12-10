@@ -19,13 +19,20 @@ The worker exports the exact Git commit, excluding untracked and modified worktr
 
 ## Operator commands
 
-Use only reviewed local paths and exact commit IDs. These examples are templates, not credentials or live project admissions:
+Use only reviewed local paths and exact commit IDs. Run these operator examples from `local-ci/` in an authorized checkout. They are templates, not credentials or live project admissions:
 
     python3 coordinator.py --state-dir "$CI_STATE" status
     python3 coordinator.py --state-dir "$CI_STATE" enqueue --repo /approved/local/checkout --sha <40-character-commit-sha> --image <reviewed-image@sha256:digest>
     python3 coordinator.py --state-dir "$CI_STATE" work-once
     python3 coordinator.py --state-dir "$CI_STATE" receipt --job <job-id>
-    python3 -m unittest discover -s . -p 'test_*.py' -v
+
+To run only the Python unit tests, use the same discovery path as CI from the **repository root**:
+
+```bash
+python3 -m unittest discover -s local-ci -p 'test_*.py' -v
+```
+
+This unit-test command does not enroll a project, start the worker, or run the separate Docker fixture in GitHub CI.
 
 The scheduler manifest is deliberately owner-managed. Do not give PARSA, a public endpoint, a fork, or an arbitrary agent Docker access or write access to the manifest. The host manifest was empty at the last recorded verification. V0.6 host rollout has not been verified yet, so do not assume the deployed host accepts the new profile identifiers. Idle ticks do not imply that real project heads are being tested.
 

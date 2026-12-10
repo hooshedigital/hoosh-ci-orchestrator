@@ -21,7 +21,11 @@ The V0.5 coordinator source was installed on the dedicated Hoosh CI host and val
 
 At the time of this documentation update, the private admission manifest is intentionally empty. This means the scheduler is healthy but has no real project commits admitted. Project intake, per-project dependency images, cryptographically signed attestations, artifact promotion, Production deployment, and automatic rollback remain separate work.
 
-## V0.6 project test profiles\n\nTwo fixed, code-owned profiles are available: `python-tests` discovers `tests/test_*.py`, and `local-ci-tests` discovers `local-ci/test_*.py`. The manifest may select only these identifiers; it cannot provide shell commands, paths, or arbitrary arguments. The selected profile and fixed script hash are bound into the receipt. Existing V0.5 records are migrated additively. These profiles do not enroll projects automatically.\n\n## Operator documentation
+## V0.6 project test profiles
+
+Two fixed, code-owned profiles are available: `python-tests` discovers `tests/test_*.py`, and `local-ci-tests` discovers `local-ci/test_*.py`. The manifest may select only these identifiers; it cannot provide shell commands, paths, or arbitrary arguments. The selected profile and fixed script hash are bound into the receipt. Existing V0.5 records are migrated additively. These profiles do not enroll projects automatically.
+
+## Operator documentation
 
 - [Local CI worker and evidence](local-ci/README.md)
 - [Scheduling, admission policy, and shared lock](local-ci/SCHEDULING.md)
